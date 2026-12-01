@@ -187,20 +187,14 @@ impl Core {
         };
         // What is in the library now, not what was there at the last scan.
         self.forget_scan();
-        let mut settings = self.store.settings()?;
-        let mut jobs = self.store.jobs()?;
+        let settings = self.store.settings()?;
+        let jobs = self.store.jobs()?;
         let mut report = RunReport {
             at: now(),
             trigger,
             ..RunReport::default()
         };
-        let mut titles = tracked(&settings, &jobs);
-        // A series the site moved is followed to its new address first.
-        if self.follow_moved_titles(&titles).await {
-            settings = self.store.settings()?;
-            jobs = self.store.jobs()?;
-            titles = tracked(&settings, &jobs);
-        }
+        let titles = tracked(&settings, &jobs);
         let work: Vec<(TitleRef, Scope, Vec<NewEpisode>)> = match trigger {
             Trigger::Full => titles
                 .into_iter()
