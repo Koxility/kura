@@ -8,7 +8,10 @@ import {
   type Job,
   type JobState,
   jobsQuery,
+  type Language,
   languageLabel,
+  languageNames,
+  languages,
   statusQuery,
 } from "../api";
 import ui from "../ui.module.css";
@@ -211,6 +214,8 @@ function GroupRow({
   act: (paths: string[]) => void;
 }) {
   const { jobs } = group;
+  /** The episode whose pasted-link form is open. */
+  const [pasting, setPasting] = useState<number | null>(null);
   const done = jobs.filter((job) => job.state === "done").length;
   const running = jobs.filter((job) => job.state === "running");
   const waiting = jobs.filter((job) => job.state === "queued").length;
@@ -339,10 +344,99 @@ function GroupRow({
                   Retry
                 </button>
               )}
+              {admin && (job.state === "failed" || job.state === "cancelled") && (
+                <button
+                  type="button"
+                  className={ui.ghost}
+                  aria-expanded={pasting === job.id}
+                  aria-label={`Paste a hoster link for ${group.title} ${code(job)}`}
+                  title="Download from a hoster link copied in your browser"
+                  onClick={() => setPasting(pasting === job.id ? null : job.id)}
+                >
+                  Paste link
+                </button>
+              )}
+              {pasting === job.id && (
+                <PasteLink
+                  job={job}
+                  label={`${group.title} ${code(job)}`}
+                  language={job.language ?? defaults?.language ?? "german_dub"}
+                  onDone={() => setPasting(null)}
+                />
+              )}
             </li>
           ))}
         </ul>
       )}
     </li>
+  );
+}
+
+/**
+ * A hoster link for one download, copied from a browser: the way past a site that asks for a
+ * captcha before it sends on to the hoster. The language is the one the link plays in.
+ */
+function PasteLink({
+  job,
+  label,
+  language: initial,
+  onDone,
+}: {
+  job: Job;
+  label: string;
+  language: Language;
+  onDone: () => void;
+}) {
+  const client = useQueryClient();
+  const [link, setLink] = useState("");
+  const [language, setLanguage] = useState<Language>(initial);
+  const save = useMutation({
+    mutationFn: () => api(`/queue/${job.id}/link`, "POST", { link: link.trim(), language }),
+    onSuccess: onDone,
+    onSettled: () => client.invalidateQueries({ queryKey: ["queue"] }),
+  });
+
+  return (
+    <form
+      className={styles.paste}
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate();
+      }}
+    >
+      <p className={`${ui.muted} ${ui.small}`}>
+        Open the episode on the site, start the hoster you want, and copy the address the
+        player opens (for VOE, e.g. <span className={ui.mono}>https://voe.sx/e/…</span>).
+      </p>
+      <input
+        className={`${ui.input} ${ui.compact} ${ui.grow}`}
+        type="url"
+        required
+        value={link}
+        onChange={(event) => setLink(event.target.value)}
+        placeholder="https://…"
+        aria-label={`Hoster link for ${label}`}
+      />
+      <select
+        className={`${ui.input} ${ui.compact}`}
+        value={language}
+        onChange={(event) => setLanguage(event.target.value as Language)}
+        aria-label={`Language of the link for ${label}`}
+      >
+        {languages.map((option) => (
+          <option key={option} value={option}>
+            {languageNames[option]}
+          </option>
+        ))}
+      </select>
+      <button type="submit" className={ui.button} disabled={save.isPending || !link.trim()}>
+        Download
+      </button>
+      {save.error && (
+        <p className={ui.error} role="alert">
+          {save.error.message}
+        </p>
+      )}
+    </form>
   );
 }

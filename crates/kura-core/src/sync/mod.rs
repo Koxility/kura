@@ -690,6 +690,7 @@ mod tests {
             imdb_id: None,
             started_at: None,
             replaces: Vec::new(),
+            link: None,
         }
     }
 
