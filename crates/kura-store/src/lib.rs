@@ -166,6 +166,13 @@ const AUTO_SYNC_REPORT: &str = "
 ALTER TABLE sync_runs ADD COLUMN report TEXT;
 ";
 
+/// 1.5.5 as first released: a hoster link pasted for a download. No longer used, but the
+/// migration stays: databases that ran it count it, and a migration list shorter than
+/// their count would refuse to open them.
+const PASTED_LINK: &str = "
+ALTER TABLE jobs ADD COLUMN link TEXT;
+";
+
 /// What became of an invite link that someone used to create an account.
 #[derive(Debug, PartialEq)]
 pub enum Redeemed {
@@ -271,6 +278,7 @@ impl Store {
             M::up(EMAIL_CHANGES),
             M::up(AUTO_SYNC_STATE),
             M::up(AUTO_SYNC_REPORT),
+            M::up(PASTED_LINK),
         ])
         .to_latest(&mut conn)?;
         Ok(Self {
