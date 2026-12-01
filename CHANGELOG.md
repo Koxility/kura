@@ -4,6 +4,23 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.5.5] - 2026-12-01
+
+AniWorld rebuilt its website, and nearly everything Kura did with it stopped working. This release reads the new site.
+
+### Fixed
+
+- **AniWorld works again**: search, popular and new titles, genres with their pages, the full list and *Random*, title pages with seasons, films and episodes, the languages of each episode, the newest episodes, the calendar, and the hoster links of an episode. Before, AniWorld pages said "the page layout changed" or stayed empty, Auto-Sync reported "could not read the new episodes of aniworld" and checked nothing, and every AniWorld download failed.
+- **English subtitles are English subtitles.** On the new site, language number 2 is Japanese audio with English subtitles; Kura reads the site's audio and subtitle tracks instead of guessing from flags.
+- **Series AniWorld gave a new address are followed.** The rebuild renamed some series (*Frieren* is now at `frieren-beyond-journeys-end`), and their old address is gone. Before each Auto-Sync run, and when a download's page is gone, Kura looks such a series up by its title (also by its other names) and moves its downloads, requests, Auto-Sync checks and settings to the new address once the IMDb ID matches, or, without one, the only series of the same title does. A series without a sure match stays where it was; Kura's log says so, and adding it again from its new page helps.
+
+### Changed
+
+- **AniWorld asks for a captcha before it sends on to a hoster.** Its hoster links now go through a check that only a browser passes, so a download from AniWorld can end with "the site asks for a captcha" instead of starting. Kura does not get around the check. Instead, **Paste link** on a failed or cancelled download in the queue takes the hoster's address copied in the browser (for VOE e.g. `https://voe.sx/e/…`) and the language it plays in, and downloads from there (`POST /queue/{id}/link` in the API).
+- Films and specials on AniWorld are season 0 with the same addresses as every other season; numbers stay as they were.
+- AniWorld's search sends covers with its results, so no title page is read for them any more.
+- The calendar shows today and the next six days, read from the site's calendar data.
+
 ## [1.5.4] - 2026-11-28
 
 Auto-Sync now works like AniWorld-Downloader's: the sites' lists of new episodes say what to check, and only the library says what is there.
@@ -390,7 +407,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.5.4...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.5.5...HEAD
+[1.5.5]: https://github.com/Koxility/kura/compare/v1.5.4...v1.5.5
 [1.5.4]: https://github.com/Koxility/kura/compare/v1.5.3...v1.5.4
 [1.5.3]: https://github.com/Koxility/kura/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/Koxility/kura/compare/v1.5.1...v1.5.2
