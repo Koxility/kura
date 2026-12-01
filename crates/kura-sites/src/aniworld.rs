@@ -151,6 +151,15 @@ impl Site for AniWorld {
         Ok(days)
     }
 
+    /// The full list names every series also by its other titles, the ones it had here
+    /// before included; the search only knows some of them.
+    async fn moved(&self, title: &str) -> Result<Vec<SeriesSummary>> {
+        let all = get(&self.http, &format!("{BASE}/animes")).await?;
+        let mut found = parse_aliases(&all, title);
+        found.extend(self.search(title).await.unwrap_or_default());
+        Ok(unique(found))
+    }
+
     async fn links(&self, episode: &EpisodeId) -> Result<Vec<HosterLink>> {
         let season = season_url(check_slug(&episode.slug)?, episode.season);
         let html = get(&self.http, &format!("{season}/episode-{}", episode.number)).await?;
@@ -272,6 +281,32 @@ fn parse_all(html: &str) -> Vec<SeriesSummary> {
             site: SiteId::AniWorld,
             slug: slug_from(link.value().attr("href")?, SERIES)?,
             title: text(link),
+            cover_url: None,
+        })
+    }))
+}
+
+/// The series of the full list one of whose names is `title`. Each entry carries its other
+/// names, separated by commas, in `data-search`.
+fn parse_aliases(html: &str, title: &str) -> Vec<SeriesSummary> {
+    let doc = Html::parse_document(html);
+    let selector = sel(".series-item");
+    let items = doc.select(&selector);
+    unique(items.filter_map(|item| {
+        let link = item.select(&sel("a[href]")).next()?;
+        let name = text(link);
+        let aliases = item.value().attr("data-search").unwrap_or_default();
+        let named = std::iter::once(name.as_str())
+            .chain(aliases.split(','))
+            .any(|alias| crate::same_title(alias, title));
+        if !named {
+            return None;
+        }
+        Some(SeriesSummary {
+            downloaded: false,
+            site: SiteId::AniWorld,
+            slug: slug_from(link.value().attr("href")?, SERIES)?,
+            title: name,
             cover_url: None,
         })
     }))
@@ -622,6 +657,20 @@ mod tests {
     }
 
     #[test]
+    fn a_series_is_found_by_its_other_names() {
+        let html = include_str!("../fixtures/aniworld_all.html");
+        let slugs = |title| -> Vec<String> {
+            parse_aliases(html, title)
+                .into_iter()
+                .map(|series| series.slug)
+                .collect()
+        };
+        assert_eq!(slugs("Laternenweg"), ["lantern-road"]);
+        assert_eq!(slugs("Quiet Harbor"), ["quiet-harbor"]);
+        assert!(slugs("Lantern").is_empty());
+    }
+
+    #[test]
     fn home_page_gives_the_new_titles() {
         let latest = parse_latest(include_str!("../fixtures/aniworld_home.html"));
         let summary: Vec<_> = latest
@@ -863,5 +912,15 @@ mod tests {
         assert!(days.iter().any(|day| day.today), "calendar has no today");
         let films = site.episodes("one-piece", 0).await.unwrap();
         assert!(!films.is_empty(), "no films");
+        // Renamed in the rebuild; the old address is gone.
+        assert!(matches!(
+            site.series("frieren-nach-dem-ende-der-reise").await,
+            Err(SiteError::NotFound(_))
+        ));
+        let moved = site
+            .moved("Frieren - Nach dem Ende der Reise")
+            .await
+            .unwrap();
+        assert_eq!(moved[0].slug, "frieren-beyond-journeys-end");
     }
 }

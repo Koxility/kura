@@ -195,9 +195,10 @@ impl From<CoreError> for ApiError {
             CoreError::Invalid(_)
             | CoreError::Folder(..)
             | CoreError::Site(SiteError::BadSlug(_)) => StatusCode::BAD_REQUEST,
-            CoreError::UnknownSite | CoreError::SiteDisabled | CoreError::UnknownJob => {
-                StatusCode::NOT_FOUND
-            }
+            CoreError::UnknownSite
+            | CoreError::SiteDisabled
+            | CoreError::UnknownJob
+            | CoreError::Site(SiteError::NotFound(_)) => StatusCode::NOT_FOUND,
             CoreError::TooManyLogins(_)
             | CoreError::TooManyResets(_)
             | CoreError::TooManyTries(_) => StatusCode::TOO_MANY_REQUESTS,

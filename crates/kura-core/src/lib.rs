@@ -9,6 +9,7 @@ mod invites;
 mod jellyfin;
 mod library;
 mod mail;
+mod moved;
 mod naming;
 mod net;
 mod requests;
@@ -393,6 +394,15 @@ impl Core {
 
     /// One series of the site, picked at random from its full list.
     pub async fn random(&self, site: SiteId) -> Result<SeriesSummary> {
+        let catalog = self.catalog(site).await?;
+        let mut dice = [0u8; 8];
+        getrandom::fill(&mut dice).map_err(|err| CoreError::Hashing(err.to_string()))?;
+        let pick = u64::from_le_bytes(dice) % catalog.len() as u64;
+        Ok(catalog[pick as usize].clone())
+    }
+
+    /// The site's full list, kept for an hour. An empty list is a layout error.
+    pub(crate) async fn catalog(&self, site: SiteId) -> Result<Arc<Vec<SeriesSummary>>> {
         let source = self.site(site)?;
         let lock = || self.catalogs.lock().unwrap_or_else(PoisonError::into_inner);
         let kept = lock().get(&site).cloned();
@@ -400,17 +410,14 @@ impl Core {
             Some((fetched, catalog)) if fetched.elapsed() < CATALOG_TTL => catalog,
             _ => {
                 let catalog = Arc::new(source.all().await?);
+                if catalog.is_empty() {
+                    return Err(SiteError::Layout("series list").into());
+                }
                 lock().insert(site, (Instant::now(), catalog.clone()));
                 catalog
             }
         };
-        if catalog.is_empty() {
-            return Err(SiteError::Layout("series list").into());
-        }
-        let mut dice = [0u8; 8];
-        getrandom::fill(&mut dice).map_err(|err| CoreError::Hashing(err.to_string()))?;
-        let pick = u64::from_le_bytes(dice) % catalog.len() as u64;
-        Ok(catalog[pick as usize].clone())
+        Ok(catalog)
     }
 
     pub async fn series(&self, site: SiteId, slug: &str) -> Result<Series> {
@@ -751,10 +758,21 @@ impl Core {
                     })
                     .collect()
             }
-            None => site
-                .links(&job.episode)
-                .await
-                .map_err(|err| err.to_string())?,
+            None => match site.links(&job.episode).await {
+                // The site may have given the series a new address.
+                Err(SiteError::NotFound(page)) => {
+                    let moved = self.follow_moved(job.episode.site, &job.episode.slug).await;
+                    let Ok(Some(slug)) = moved else {
+                        return Err(format!("the site has no page at {page}"));
+                    };
+                    let episode = EpisodeId {
+                        slug,
+                        ..job.episode.clone()
+                    };
+                    site.links(&episode).await.map_err(|err| err.to_string())?
+                }
+                links => links.map_err(|err| err.to_string())?,
+            },
         };
         let format = settings.output_format;
         let template = naming::effective_template(&settings);
