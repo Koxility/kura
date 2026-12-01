@@ -1,15 +1,16 @@
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
+use chrono::{Datelike, Days, NaiveDate};
 use kura_domain::{
     CalendarDay, CalendarEntry, Episode, EpisodeId, Genre, HosterLink, Language, NewEpisode,
     Series, SeriesSummary, SiteId,
 };
-use scraper::Html;
+use scraper::{ElementRef, Html};
 use serde::Deserialize;
 
 use crate::{
@@ -18,18 +19,19 @@ use crate::{
 };
 
 const BASE: &str = "https://aniworld.to";
-const SERIES: &str = "/anime/stream/";
+const SERIES: &str = "/anime/";
 
-/// The search sends no covers, so this many hits get theirs from their series page.
-const COVER_LOOKUPS: usize = 24;
-
-/// The home page lists the newest episodes; one fetch serves for this long.
+/// The home page lists the newest titles; one fetch serves for this long.
 const HOME_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// The newest episodes Kura shows: the head of the site's list of new episodes.
+const NEWEST: usize = 50;
+
+/// The calendar shows today and the six days after it, one section per weekday.
+const CALENDAR_DAYS: u64 = 7;
 
 pub struct AniWorld {
     http: reqwest::Client,
-    /// Covers read from series pages, by slug, so a search again needs no page.
-    covers: Mutex<HashMap<String, String>>,
     /// The home page and when it was fetched.
     home: Mutex<Option<(Instant, Arc<String>)>>,
 }
@@ -38,7 +40,6 @@ impl AniWorld {
     pub fn new(http: reqwest::Client) -> Self {
         Self {
             http,
-            covers: Mutex::default(),
             home: Mutex::default(),
         }
     }
@@ -55,50 +56,6 @@ impl AniWorld {
         *lock() = Some((Instant::now(), html.clone()));
         Ok(html)
     }
-
-    /// Fills in the covers of the first hits from the cache, or from their series pages,
-    /// all at once. A page that fails leaves its hit without a cover.
-    async fn add_covers(&self, list: &mut [SeriesSummary]) {
-        let missing = {
-            let covers = self.covers.lock().unwrap_or_else(PoisonError::into_inner);
-            covers_from(&covers, list)
-        };
-        let lookups: Vec<_> = missing
-            .into_iter()
-            .map(|index| {
-                let http = self.http.clone();
-                let slug = list[index].slug.clone();
-                let page = tokio::spawn(async move {
-                    let html = get(&http, &format!("{BASE}{SERIES}{slug}")).await.ok()?;
-                    parse_series(&slug, &html).ok()?.summary.cover_url
-                });
-                (index, page)
-            })
-            .collect();
-        for (index, page) in lookups {
-            if let Ok(Some(cover)) = page.await {
-                let mut covers = self.covers.lock().unwrap_or_else(PoisonError::into_inner);
-                covers.insert(list[index].slug.clone(), cover.clone());
-                list[index].cover_url = Some(cover);
-            }
-        }
-    }
-}
-
-/// Sets the covers the cache knows and returns the places of the first hits still without
-/// one.
-fn covers_from(covers: &HashMap<String, String>, list: &mut [SeriesSummary]) -> Vec<usize> {
-    let mut missing = Vec::new();
-    for (index, series) in list.iter_mut().enumerate().take(COVER_LOOKUPS) {
-        if series.cover_url.is_some() {
-            continue;
-        }
-        match covers.get(&series.slug) {
-            Some(cover) => series.cover_url = Some(cover.clone()),
-            None => missing.push(index),
-        }
-    }
-    missing
 }
 
 #[async_trait]
@@ -108,49 +65,41 @@ impl Site for AniWorld {
     }
 
     async fn search(&self, query: &str) -> Result<Vec<SeriesSummary>> {
-        let hits = self
+        let html = self
             .http
-            .post(format!("{BASE}/ajax/search"))
-            .form(&[("keyword", query)])
+            .get(format!("{BASE}/suche"))
+            .query(&[("term", query), ("type", "shows")])
             .send()
             .await?
             .error_for_status()?
-            .json()
+            .text()
             .await?;
-        let mut found = parse_search(hits);
-        self.add_covers(&mut found).await;
-        Ok(found)
+        Ok(parse_cards(&html, ".search-block a.show-cover"))
     }
 
     async fn popular(&self) -> Result<Vec<SeriesSummary>> {
         let html = get(&self.http, &format!("{BASE}/beliebte-animes")).await?;
-        Ok(parse_popular(&html))
+        Ok(parse_cards(&html, "a.show-card"))
     }
 
     async fn latest(&self) -> Result<Vec<SeriesSummary>> {
-        let html = get(&self.http, &format!("{BASE}/neu")).await?;
-        Ok(parse_popular(&html))
+        let found = parse_latest(&self.home().await?);
+        if found.is_empty() {
+            return Err(SiteError::Layout("new titles"));
+        }
+        Ok(found)
     }
 
     async fn genres(&self) -> Result<Vec<Genre>> {
         Ok(parse_genres(
-            &get(&self.http, &format!("{BASE}/animes")).await?,
+            &get(&self.http, &format!("{BASE}/beliebte-animes")).await?,
         ))
     }
 
     async fn by_genre(&self, genre: &str, page: u32) -> Result<Vec<SeriesSummary>> {
         let genre = check_slug(genre)?;
-        let answer = self
-            .http
-            .get(format!("{BASE}/genre/{genre}/{page}"))
-            .send()
-            .await?;
-        // A page past the end is a 404.
-        if answer.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(Vec::new());
-        }
-        let html = answer.error_for_status()?.text().await?;
-        Ok(parse_popular(&html))
+        let html = get(&self.http, &format!("{BASE}/genre/{genre}?page={page}")).await?;
+        Ok(parse_genre_page(&html, page))
     }
 
     async fn all(&self) -> Result<Vec<SeriesSummary>> {
@@ -171,16 +120,14 @@ impl Site for AniWorld {
     }
 
     async fn new_episodes(&self) -> Result<Vec<NewEpisode>> {
-        let found = parse_new_episodes(&self.home().await?);
-        if found.is_empty() {
-            return Err(SiteError::Layout("newest episodes"));
-        }
+        let mut found = self.feed().await?;
+        found.truncate(NEWEST);
         Ok(found)
     }
 
     async fn feed(&self) -> Result<Vec<NewEpisode>> {
         let html = get(&self.http, &format!("{BASE}/neue-episoden")).await?;
-        let found = parse_new_episodes(&html);
+        let found = parse_feed(&html);
         if found.is_empty() {
             return Err(SiteError::Layout("new episodes"));
         }
@@ -188,104 +135,145 @@ impl Site for AniWorld {
     }
 
     async fn calendar(&self) -> Result<Vec<CalendarDay>> {
-        let html = get(&self.http, &format!("{BASE}/animekalender")).await?;
-        let days = parse_calendar(&html);
+        let days = self
+            .http
+            .get(format!("{BASE}/api/calendar"))
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let days = parse_calendar(days, chrono::Local::now().date_naive());
         if days.is_empty() {
             return Err(SiteError::Layout("calendar"));
         }
         Ok(days)
     }
 
+    /// The full list names every series also by its other titles, the ones it had here
+    /// before included; the search only knows some of them.
+    async fn moved(&self, title: &str) -> Result<Vec<SeriesSummary>> {
+        let all = get(&self.http, &format!("{BASE}/animes")).await?;
+        let mut found = parse_aliases(&all, title);
+        found.extend(self.search(title).await.unwrap_or_default());
+        Ok(unique(found))
+    }
+
     async fn links(&self, episode: &EpisodeId) -> Result<Vec<HosterLink>> {
         let season = season_url(check_slug(&episode.slug)?, episode.season);
-        let kind = if episode.season == 0 {
-            "film"
-        } else {
-            "episode"
-        };
-        let html = get(&self.http, &format!("{season}/{kind}-{}", episode.number)).await?;
+        let html = get(&self.http, &format!("{season}/episode-{}", episode.number)).await?;
         Ok(parse_links(&html))
     }
 }
 
-/// Films live under their own path instead of a season number.
+/// Films and specials are season 0, with the same addresses as every other season.
 fn season_url(slug: &str, season: u32) -> String {
-    if season == 0 {
-        format!("{BASE}{SERIES}{slug}/filme")
-    } else {
-        format!("{BASE}{SERIES}{slug}/staffel-{season}")
-    }
+    format!("{BASE}{SERIES}{slug}/staffel-{season}")
 }
 
-#[derive(Deserialize)]
-struct Hit {
-    title: String,
-    link: String,
+/// The series a link points into: `/anime/<slug>`, also with a season or episode after it.
+fn series_slug(href: &str) -> Option<String> {
+    let path = href.strip_prefix(BASE).unwrap_or(href);
+    let rest = path.strip_prefix(SERIES)?;
+    let slug = rest.split(['/', '?', '#']).next()?;
+    check_slug(slug).ok().map(str::to_owned)
 }
 
-/// The search also returns episodes and help pages; only links to a series page are kept.
-/// It sends no covers; [`AniWorld::add_covers`] adds them.
-fn parse_search(hits: Vec<Hit>) -> Vec<SeriesSummary> {
-    hits.into_iter()
-        .filter_map(|hit| {
-            Some(SeriesSummary {
-                downloaded: false,
-                site: SiteId::AniWorld,
-                slug: slug_from(&hit.link, SERIES)?,
-                // Titles carry <em> around the match and HTML entities.
-                title: Html::parse_fragment(&hit.title)
-                    .root_element()
-                    .text()
-                    .collect(),
-                cover_url: None,
-            })
+/// `/anime/<slug>/staffel-2/episode-8`; films and specials are `staffel-0`.
+fn episode_from_href(href: &str) -> Option<(String, u32, u32)> {
+    let path = href.strip_prefix(BASE).unwrap_or(href);
+    let mut parts = path.strip_prefix(SERIES)?.split('/');
+    let slug = check_slug(parts.next()?).ok()?.to_owned();
+    let season = parts.next()?.strip_prefix("staffel-")?.parse().ok()?;
+    let number = parts.next()?.strip_prefix("episode-")?.parse().ok()?;
+    Some((slug, season, number))
+}
+
+/// A cover image: lazily loaded ones carry the real address in `data-src` and a placeholder
+/// in `src`.
+fn cover(scope: ElementRef, css: &'static str) -> Option<String> {
+    scope
+        .select(&sel(css))
+        .flat_map(|img| [img.value().attr("data-src"), img.value().attr("src")])
+        .flatten()
+        .find(|src| !src.is_empty() && !src.starts_with("data:"))
+        .map(|src| absolute(BASE, src))
+}
+
+/// Search results, the popular list and genre pages: cover links titled by the image's alt
+/// text. A series shows once, also when the page lists it in several rows.
+fn parse_cards(html: &str, css: &'static str) -> Vec<SeriesSummary> {
+    let doc = Html::parse_document(html);
+    unique(doc.select(&sel(css)).filter_map(|card| {
+        Some(SeriesSummary {
+            downloaded: false,
+            site: SiteId::AniWorld,
+            slug: series_slug(card.value().attr("href")?)?,
+            title: first_attr(card, "img[alt]", "alt")
+                .map(str::trim)
+                .filter(|alt| !alt.is_empty())?
+                .to_owned(),
+            cover_url: cover(card, "img"),
         })
-        .collect()
+    }))
 }
 
-fn parse_popular(html: &str) -> Vec<SeriesSummary> {
-    Html::parse_document(html)
-        .select(&sel(".seriesListContainer a[href]"))
-        .filter_map(|card| {
-            Some(SeriesSummary {
-                downloaded: false,
-                site: SiteId::AniWorld,
-                slug: slug_from(card.value().attr("href")?, SERIES)?,
-                title: first_text(card, "h3")?,
-                cover_url: first_attr(card, "img[data-src]", "data-src")
-                    .map(|path| absolute(BASE, path)),
-            })
-        })
-        .collect()
+/// The section "Neu auf AniWorld" of the home page.
+fn parse_latest(html: &str) -> Vec<SeriesSummary> {
+    let doc = Html::parse_document(html);
+    let Some(section) = doc.select(&sel(".v2-section")).find(|section| {
+        first_text(*section, ".v2-head__title").is_some_and(|title| title.starts_with("Neu auf"))
+    }) else {
+        return Vec::new();
+    };
+    unique(
+        section
+            .select(&sel("a.v2-poster[href]"))
+            .filter_map(|poster| {
+                Some(SeriesSummary {
+                    downloaded: false,
+                    site: SiteId::AniWorld,
+                    slug: series_slug(poster.value().attr("href")?)?,
+                    title: first_text(poster, ".v2-poster__title")?,
+                    cover_url: cover(poster, "img"),
+                })
+            }),
+    )
 }
 
-/// The full list groups its series under genre headings.
+/// The page "Beliebte Animes" has a block per genre: its name over a link to its page.
 fn parse_genres(html: &str) -> Vec<Genre> {
-    Html::parse_document(html)
-        .select(&sel(".seriesGenreList h3"))
-        .map(text)
-        .filter(|name| !name.is_empty())
-        .map(|name| Genre {
-            slug: genre_slug(&name),
-            name,
-        })
-        .collect()
+    let mut genres: Vec<Genre> = Vec::new();
+    for block in Html::parse_document(html).select(&sel(".popular-genre-block")) {
+        let slug = first_attr(block, r#"a[href^="/genre/"]"#, "href")
+            .and_then(|href| slug_from(href, "/genre/"));
+        let (Some(slug), Some(name)) = (slug, first_text(block, "h3")) else {
+            continue;
+        };
+        if genres.iter().all(|genre| genre.slug != slug) {
+            genres.push(Genre { slug, name });
+        }
+    }
+    genres
 }
 
-/// The site's genre addresses are the lower-case name with umlauts written out and spaces
-/// as hyphens: "Romantische Komödie" is `romantische-komoedie`.
-fn genre_slug(name: &str) -> String {
-    name.to_lowercase()
-        .replace('ä', "ae")
-        .replace('ö', "oe")
-        .replace('ü', "ue")
-        .replace('ß', "ss")
-        .replace(' ', "-")
+/// A page number past the end shows the last page again; that counts as empty.
+fn parse_genre_page(html: &str, page: u32) -> Vec<SeriesSummary> {
+    let doc = Html::parse_document(html);
+    let shown = first_text(doc.root_element(), ".pager .pager-btn.is-current");
+    if shown
+        .and_then(|shown| shown.parse::<u32>().ok())
+        .is_some_and(|shown| shown != page)
+    {
+        return Vec::new();
+    }
+    parse_cards(html, "a.show-card")
 }
 
 fn parse_all(html: &str) -> Vec<SeriesSummary> {
     let doc = Html::parse_document(html);
-    let selector = sel("#seriesContainer a[href]");
+    let selector = sel(".series-item a[href]");
     let links = doc.select(&selector);
     unique(links.filter_map(|link| {
         Some(SeriesSummary {
@@ -298,23 +286,54 @@ fn parse_all(html: &str) -> Vec<SeriesSummary> {
     }))
 }
 
+/// The series of the full list one of whose names is `title`. Each entry carries its other
+/// names, separated by commas, in `data-search`.
+fn parse_aliases(html: &str, title: &str) -> Vec<SeriesSummary> {
+    let doc = Html::parse_document(html);
+    let selector = sel(".series-item");
+    let items = doc.select(&selector);
+    unique(items.filter_map(|item| {
+        let link = item.select(&sel("a[href]")).next()?;
+        let name = text(link);
+        let aliases = item.value().attr("data-search").unwrap_or_default();
+        let named = std::iter::once(name.as_str())
+            .chain(aliases.split(','))
+            .any(|alias| crate::same_title(alias, title));
+        if !named {
+            return None;
+        }
+        Some(SeriesSummary {
+            downloaded: false,
+            site: SiteId::AniWorld,
+            slug: slug_from(link.value().attr("href")?, SERIES)?,
+            title: name,
+            cover_url: None,
+        })
+    }))
+}
+
 fn parse_series(slug: &str, html: &str) -> Result<Series> {
     let doc = Html::parse_document(html);
     let root = doc.root_element();
-    let title = first_text(root, ".series-title h1").ok_or(SiteError::Layout("series title"))?;
+    let title = first_text(root, "h1").ok_or(SiteError::Layout("series title"))?;
+
+    // Other series on the page have covers too; the right one carries this title.
+    let cover_url = root
+        .select(&sel("img[alt]"))
+        .filter(|img| img.value().attr("alt").map(str::trim) == Some(title.as_str()))
+        .flat_map(|img| [img.value().attr("data-src"), img.value().attr("src")])
+        .flatten()
+        .find(|src| !src.is_empty() && !src.starts_with("data:"))
+        .map(|src| absolute(BASE, src));
 
     let mut seasons = Vec::new();
-    for link in root.select(&sel("#stream a[href]")) {
-        let last = link
+    for pill in root.select(&sel("#season-nav a[data-season-pill]")) {
+        if let Some(season) = pill
             .value()
-            .attr("href")
-            .and_then(|href| href.rsplit('/').next())
-            .unwrap_or_default();
-        let season = match last.strip_prefix("staffel-") {
-            Some(number) => number.parse().ok(),
-            None => (last == "filme").then_some(0),
-        };
-        if let Some(season) = season.filter(|season| !seasons.contains(season)) {
+            .attr("data-season-pill")
+            .and_then(|season| season.parse().ok())
+            .filter(|season| !seasons.contains(season))
+        {
             seasons.push(season);
         }
     }
@@ -325,50 +344,63 @@ fn parse_series(slug: &str, html: &str) -> Result<Series> {
             site: SiteId::AniWorld,
             slug: slug.to_owned(),
             title,
-            // Lazy-loaded on most pages, plain on some.
-            cover_url: first_attr(root, ".seriesCoverBox img", "data-src")
-                .or_else(|| first_attr(root, ".seriesCoverBox img", "src"))
-                .filter(|path| !path.starts_with("data:"))
-                .map(|path| absolute(BASE, path)),
+            cover_url,
         },
-        description: first_attr(root, "p.seri_des", "data-full-description")
-            .unwrap_or_default()
-            .to_owned(),
+        description: first_text(root, ".series-desc [data-desc-body]")
+            .or_else(|| first_text(root, "p.series-desc"))
+            .unwrap_or_default(),
         seasons,
-        imdb_id: first_attr(root, "a.imdb-link[data-imdb]", "data-imdb")
-            .and_then(|id| crate::imdb_from_link(&format!("/title/{id}"))),
+        imdb_id: root
+            .select(&sel(r#"a[href*="imdb.com/title/"]"#))
+            .find_map(|link| crate::imdb_from_link(link.value().attr("href")?)),
     })
 }
 
 fn parse_episodes(season: u32, html: &str) -> Vec<Episode> {
     Html::parse_document(html)
-        .select(&sel("table.seasonEpisodesList tbody tr"))
+        .select(&sel("tr.episode-row"))
         .filter_map(|row| {
-            // Ends in `episode-7` or `film-7`.
-            let href = first_attr(row, "a[href]", "href")?;
-            let number = href.rsplit('-').next()?.parse().ok()?;
             Some(Episode {
                 season,
-                number,
+                number: first_text(row, ".episode-number-cell")?.parse().ok()?,
                 // Some episodes have no German title.
-                title: first_text(row, ".seasonEpisodeTitle strong")
-                    .or_else(|| first_text(row, ".seasonEpisodeTitle span"))
+                title: first_text(row, ".episode-title-ger")
+                    .or_else(|| first_text(row, ".episode-title-eng"))
                     .unwrap_or_default(),
-                languages: row_languages(row),
+                languages: chip_languages(row),
             })
         })
         .collect()
 }
 
-/// The flags of a season table row. Lazily loaded ones carry the real address in `data-src`
-/// and a placeholder in `src`; each language counts once, also when a `<noscript>` copy
-/// repeats it.
-fn row_languages(row: scraper::ElementRef) -> Vec<Language> {
+/// The flag an element shows: `<use href="#icon-flag-german">`.
+fn flags<'a>(scope: ElementRef<'a>) -> Vec<&'a str> {
+    scope
+        .select(&sel("svg use"))
+        .filter_map(|flag| {
+            let value = flag.value();
+            value.attr("href").or_else(|| value.attr("xlink:href"))
+        })
+        .filter_map(|href| href.strip_prefix("#icon-flag-"))
+        .collect()
+}
+
+/// The language chips of a season table row: `DUB` or `SUB`, each with a flag.
+fn chip_languages(row: ElementRef) -> Vec<Language> {
     let mut languages = Vec::new();
-    for flag in row.select(&sel("img.flag")) {
-        let flag = flag.value();
-        let src = flag.attr("data-src").or_else(|| flag.attr("src"));
-        if let Some(language) = src.and_then(flag_language)
+    for chip in row.select(&sel(".lang-chip")) {
+        let dub = chip.value().has_class(
+            "lang-chip--dub",
+            scraper::CaseSensitivity::AsciiCaseInsensitive,
+        );
+        let language = flags(chip).into_iter().find_map(|flag| match (dub, flag) {
+            (true, "german") => Some(Language::GermanDub),
+            (true, "english") => Some(Language::English),
+            (false, "german") => Some(Language::GermanSub),
+            (false, "english") => Some(Language::EnglishSub),
+            _ => None,
+        });
+        if let Some(language) = language
             && !languages.contains(&language)
         {
             languages.push(language);
@@ -377,158 +409,160 @@ fn row_languages(row: scraper::ElementRef) -> Vec<Language> {
     languages
 }
 
-fn flag_language(src: &str) -> Option<Language> {
-    // Order matters: the subtitle flags contain the plain language names.
-    [
-        ("japanese-german", Language::GermanSub),
-        ("japanese-english", Language::EnglishSub),
-        ("german", Language::GermanDub),
-        ("english", Language::English),
-    ]
-    .into_iter()
-    .find_map(|(name, language)| src.contains(name).then_some(language))
+/// The site names its audio and subtitle combinations by track: `de` is German audio,
+/// `ja+de` Japanese audio with German subtitles.
+fn track_language(key: &str) -> Option<Language> {
+    match key {
+        "de" => Some(Language::GermanDub),
+        "ja+de" => Some(Language::GermanSub),
+        "ja+en" => Some(Language::EnglishSub),
+        "en" => Some(Language::English),
+        _ => None,
+    }
 }
 
-/// The list "Die 50 neuesten Episoden" on the home page, and the page "Neue Episoden", which
-/// has the same rows and reaches further back.
-fn parse_new_episodes(html: &str) -> Vec<NewEpisode> {
-    Html::parse_document(html)
-        .select(&sel(".newEpisodeList .row"))
-        .filter_map(|row| {
-            let href = first_attr(row, "a[href]", "href")?;
-            let (slug, season, number) = episode_from_href(href)?;
-            // `Sa, 21.11.2026 19:05 Uhr`: the weekday and the unit go.
-            let when = first_text(row, ".elementFloatRight")?;
-            let when = when
-                .split_once(", ")
-                .map_or(when.as_str(), |(_, rest)| rest);
-            let released = when.trim_end_matches("Uhr").trim().to_owned();
-            // The flags load lazily; the real address is in `data-src`.
-            let flag = first_attr(row, "img.flag[data-src]", "data-src")
-                .or_else(|| first_attr(row, "img.flag[src]", "src"));
-            Some(NewEpisode {
-                site: SiteId::AniWorld,
-                slug,
-                title: first_text(row, "strong")?,
-                season,
-                number,
-                language: flag.and_then(flag_language),
-                released,
-            })
-        })
-        .collect()
-}
-
-/// The page "Animekalender": one section per day, today first, then the next six days.
-fn parse_calendar(html: &str) -> Vec<CalendarDay> {
-    Html::parse_document(html)
-        .select(&sel("section.calendarList[id]"))
-        .filter_map(|section| {
-            let weekday = weekday(section.value().id()?)?;
-            // `Samstag, 21.11.2026 (heute)`.
-            let heading = first_text(section, "h3")?;
-            let date = heading
-                .split_whitespace()
-                .find(|word| word.len() == 10 && word.chars().filter(|c| *c == '.').count() == 2)?
-                .to_owned();
-            Some(CalendarDay {
-                weekday,
-                date,
-                today: heading.contains("(heute)"),
-                entries: section
-                    .select(&sel(".seriesListContainer a[href]"))
-                    .filter_map(calendar_entry)
-                    .collect(),
-            })
-        })
-        .collect()
-}
-
-fn calendar_entry(card: scraper::ElementRef) -> Option<CalendarEntry> {
-    let href = card.value().attr("href")?;
-    let path = href.strip_prefix(BASE).unwrap_or(href);
-    // An episode that is out links to itself, one that is not to its series.
-    let slug =
-        slug_from(path, SERIES).or_else(|| episode_from_href(path).map(|(slug, ..)| slug))?;
-    let smalls: Vec<_> = card.select(&sel("small")).collect();
-    let (season, number) = episode_code(&text(*smalls.first()?))?;
-    let time = text(*smalls.get(1)?);
-    let time = time.trim_start_matches('~').trim_end_matches("Uhr").trim();
-    // The covers load lazily; the real address is in `data-src`.
-    let cover = first_attr(card, "img[data-src*='/cover/']", "data-src")
-        .or_else(|| first_attr(card, "img[src*='/cover/']", "src"))
-        .filter(|src| src.starts_with('/') || src.starts_with("http"));
-    let flag = smalls[0].select(&sel("img.flag")).find_map(|img| {
-        let value = img.value();
-        value.attr("data-src").or_else(|| value.attr("src"))
-    });
-    Some(CalendarEntry {
-        slug,
-        title: first_text(card, "h3.seriesTitle")?,
-        cover_url: cover.map(|src| absolute(BASE, src)),
-        season,
-        number,
-        time: time.to_owned(),
-        language: flag.and_then(flag_language),
-        online: card
-            .select(&sel("[title='Stream online!']"))
-            .next()
-            .is_some(),
+/// The language of a row of "Neue Episoden": a block for the audio and, for subtitled
+/// episodes, a second one for the subtitles, each with a flag.
+fn feed_language(cell: ElementRef) -> Option<Language> {
+    let blocks: Vec<Option<&str>> = cell
+        .select(&sel(".track-lang-compact__block"))
+        .map(|block| flags(block).first().copied())
+        .collect();
+    let by_flags = match blocks.as_slice() {
+        [Some("german")] => Some(Language::GermanDub),
+        [Some("english")] => Some(Language::English),
+        [_, Some("german")] => Some(Language::GermanSub),
+        [_, Some("english")] => Some(Language::EnglishSub),
+        _ => None,
+    };
+    by_flags.or_else(|| match cell.value().attr("aria-label")? {
+        "Deutsch · Synchron" => Some(Language::GermanDub),
+        "Deutsch · Untertitel" => Some(Language::GermanSub),
+        "Englisch · Untertitel" => Some(Language::EnglishSub),
+        "Englisch · Synchron" => Some(Language::English),
+        _ => None,
     })
 }
 
-/// The section ids name the weekdays in German.
-fn weekday(id: &str) -> Option<u8> {
-    let days = [
-        "montag",
-        "dienstag",
-        "mittwoch",
-        "donnerstag",
-        "freitag",
-        "samstag",
-        "sonntag",
-    ];
-    let index = days.iter().position(|day| *day == id)?;
-    u8::try_from(index + 1).ok()
+/// The table on "Neue Episoden": a row per episode and language, newest first.
+fn parse_feed(html: &str) -> Vec<NewEpisode> {
+    Html::parse_document(html)
+        .select(&sel("table.new-episodes-table tbody tr"))
+        .filter_map(|row| {
+            let link = row.select(&sel("a[href]")).next()?;
+            let (slug, season, number) = episode_from_href(link.value().attr("href")?)?;
+            Some(NewEpisode {
+                site: SiteId::AniWorld,
+                slug,
+                title: text(link),
+                season,
+                number,
+                language: row
+                    .select(&sel(".track-lang-compact"))
+                    .next()
+                    .and_then(feed_language),
+                released: first_text(row, "td span").unwrap_or_default(),
+            })
+        })
+        .collect()
 }
 
-/// `S02E07` is season 2, episode 7; `Film 22` is film 22, kept as season 0.
-fn episode_code(text: &str) -> Option<(u32, u32)> {
-    let code = text.split_whitespace().collect::<Vec<_>>();
-    if let ["Film", number, ..] = code.as_slice() {
-        return Some((0, number.parse().ok()?));
-    }
-    let (season, number) = code.first()?.strip_prefix('S')?.split_once('E')?;
-    Some((season.parse().ok()?, number.parse().ok()?))
+/// One episode of `/api/calendar`, which lists the days around today by date.
+#[derive(Deserialize)]
+struct Announced {
+    title: String,
+    #[serde(default)]
+    time: String,
+    season: u32,
+    episode: u32,
+    #[serde(default)]
+    released: bool,
+    url: String,
+    cover_url: Option<String>,
+    track: Option<Track>,
+    language_id: Option<u32>,
 }
 
-/// `/anime/stream/<slug>/staffel-2/episode-8`, or `/filme/film-3` for season 0.
-fn episode_from_href(href: &str) -> Option<(String, u32, u32)> {
-    let rest = href.strip_prefix(SERIES)?;
-    let mut parts = rest.split('/');
-    let slug = check_slug(parts.next()?).ok()?.to_owned();
-    let season = match parts.next()? {
-        "filme" => 0,
-        season => season.strip_prefix("staffel-")?.parse().ok()?,
-    };
-    let number = parts.next()?.rsplit('-').next()?.parse().ok()?;
-    Some((slug, season, number))
+#[derive(Deserialize)]
+struct Track {
+    key: String,
 }
 
+/// Today and the six days after it, each with the episodes announced for it. The site sends
+/// a week back and more ahead; the rest is left out.
+fn parse_calendar(days: BTreeMap<String, Vec<Announced>>, today: NaiveDate) -> Vec<CalendarDay> {
+    let last = today + Days::new(CALENDAR_DAYS - 1);
+    days.into_iter()
+        .filter_map(|(date, entries)| {
+            let date = NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok()?;
+            (today..=last).contains(&date).then(|| CalendarDay {
+                weekday: u8::try_from(date.weekday().number_from_monday()).unwrap_or(1),
+                date: date.format("%d.%m.%Y").to_string(),
+                today: date == today,
+                entries: entries.into_iter().filter_map(calendar_entry).collect(),
+            })
+        })
+        .collect()
+}
+
+fn calendar_entry(entry: Announced) -> Option<CalendarEntry> {
+    // The legacy ids, should a track be missing: 1 German, 2 English subtitles, 3 German
+    // subtitles.
+    let language =
+        entry
+            .track
+            .and_then(|track| track_language(&track.key))
+            .or(match entry.language_id {
+                Some(1) => Some(Language::GermanDub),
+                Some(2) => Some(Language::EnglishSub),
+                Some(3) => Some(Language::GermanSub),
+                _ => None,
+            });
+    Some(CalendarEntry {
+        // An episode that is out links to itself, one that is not to its season.
+        slug: series_slug(&entry.url)?,
+        title: entry.title,
+        // The address leaves the format to the browser; JPEG is what every browser shows.
+        cover_url: entry.cover_url.filter(|url| !url.is_empty()).map(|url| {
+            let url = absolute(BASE, &url);
+            if url.contains('?') {
+                url
+            } else {
+                format!("{url}?format=jpg")
+            }
+        }),
+        season: entry.season,
+        number: entry.episode,
+        time: entry.time,
+        language,
+        online: entry.released,
+    })
+}
+
+/// The buttons of the player: one per hoster and language. The generic "Anbieter" entry is
+/// not a hoster.
 fn parse_links(html: &str) -> Vec<HosterLink> {
     Html::parse_document(html)
-        .select(&sel("li[data-link-target]"))
-        .filter_map(|item| {
-            let language = match item.value().attr("data-lang-key")? {
-                "1" => Language::GermanDub,
-                "2" => Language::EnglishSub,
-                "3" => Language::GermanSub,
-                _ => return None,
-            };
+        .select(&sel("#episode-links [data-play-url]"))
+        .filter_map(|button| {
+            let attr = |name| button.value().attr(name);
+            let language =
+                attr("data-track-key")
+                    .and_then(track_language)
+                    .or_else(|| match attr("data-language-id")? {
+                        "1" => Some(Language::GermanDub),
+                        "2" => Some(Language::EnglishSub),
+                        "3" => Some(Language::GermanSub),
+                        _ => None,
+                    })?;
+            let hoster = attr("data-provider-name")?.trim().to_lowercase();
+            if hoster.is_empty() || hoster == "anbieter" {
+                return None;
+            }
             Some(HosterLink {
                 language,
-                hoster: first_text(item, "h4")?.to_lowercase(),
-                url: absolute(BASE, item.value().attr("data-link-target")?),
+                hoster,
+                url: absolute(BASE, attr("data-play-url")?),
             })
         })
         .collect()
@@ -539,51 +573,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn search_keeps_series_and_cleans_titles() {
-        let hits = serde_json::from_str(include_str!("../fixtures/aniworld_search.json")).unwrap();
-        let found: Vec<_> = parse_search(hits)
-            .into_iter()
-            .map(|series| (series.slug, series.title))
+    fn search_lists_series_with_covers() {
+        let found = parse_cards(
+            include_str!("../fixtures/aniworld_search.html"),
+            ".search-block a.show-cover",
+        );
+        let summary: Vec<_> = found
+            .iter()
+            .map(|series| (series.slug.as_str(), series.title.as_str()))
             .collect();
         assert_eq!(
-            found,
+            summary,
             [
-                ("lantern-road".to_owned(), "Lantern Road".to_owned()),
-                (
-                    "paper-lantern-keeper".to_owned(),
-                    "Tale of the Paper Lantern's Keeper".to_owned()
-                ),
+                ("lantern-road", "Lantern Road"),
+                ("paper-lantern-keeper", "Tale of the Paper Lantern's Keeper"),
             ]
         );
-    }
-
-    #[test]
-    fn search_hits_take_known_covers_and_list_the_rest() {
-        let hits = serde_json::from_str(include_str!("../fixtures/aniworld_search.json")).unwrap();
-        let mut found = parse_search(hits);
-        let cover = "https://aniworld.to/public/img/cover/lantern-road_220x330.jpg";
-        let covers = HashMap::from([("lantern-road".to_owned(), cover.to_owned())]);
-        assert_eq!(covers_from(&covers, &mut found), [1]);
-        assert_eq!(found[0].cover_url.as_deref(), Some(cover));
-        assert_eq!(found[1].cover_url, None);
-    }
-
-    #[test]
-    fn popular_lists_series_with_covers() {
-        let series = parse_popular(include_str!("../fixtures/aniworld_popular.html"));
-        assert_eq!(series.len(), 2);
-        assert_eq!(series[0].slug, "lantern-road");
-        assert_eq!(series[0].title, "Lantern Road");
         assert_eq!(
-            series[0].cover_url.as_deref(),
-            Some("https://aniworld.to/public/img/cover/lantern-road_200x300.png")
+            found[0].cover_url.as_deref(),
+            Some("https://aniworld.to/media/images/channel/desktop/lantern-road-aaa?format=jpg")
         );
     }
 
     #[test]
-    fn full_list_gives_genres_and_every_series_once() {
-        let html = include_str!("../fixtures/aniworld_all.html");
-        let genres: Vec<_> = parse_genres(html)
+    fn popular_lists_every_series_once_with_lazy_covers() {
+        let series = parse_cards(
+            include_str!("../fixtures/aniworld_popular.html"),
+            "a.show-card",
+        );
+        let slugs: Vec<_> = series.iter().map(|series| series.slug.as_str()).collect();
+        // Quiet Harbor's card links to its first season, and Lantern Road shows twice.
+        assert_eq!(slugs, ["lantern-road", "quiet-harbor"]);
+        assert_eq!(series[1].title, "Quiet Harbor");
+        assert_eq!(
+            series[0].cover_url.as_deref(),
+            Some("https://aniworld.to/media/images/channel/desktop/lantern-road-aaa?format=jpg")
+        );
+    }
+
+    #[test]
+    fn popular_page_gives_the_genres() {
+        let genres: Vec<_> = parse_genres(include_str!("../fixtures/aniworld_popular.html"))
             .into_iter()
             .map(|genre| (genre.slug, genre.name))
             .collect();
@@ -592,13 +622,28 @@ mod tests {
             [
                 ("abenteuer".to_owned(), "Abenteuer".to_owned()),
                 (
-                    "romantische-komoedie".to_owned(),
+                    "romantische-komodie".to_owned(),
                     "Romantische Komödie".to_owned()
                 ),
             ]
         );
+    }
 
-        let all: Vec<_> = parse_all(html)
+    #[test]
+    fn genre_page_lists_series_and_past_the_end_is_empty() {
+        let html = include_str!("../fixtures/aniworld_genre.html");
+        let slugs: Vec<_> = parse_genre_page(html, 2)
+            .into_iter()
+            .map(|series| series.slug)
+            .collect();
+        assert_eq!(slugs, ["glass-harbor", "quiet-harbor"]);
+        // The site answers a page past the end with its last page.
+        assert!(parse_genre_page(html, 9).is_empty());
+    }
+
+    #[test]
+    fn full_list_gives_every_series_once() {
+        let all: Vec<_> = parse_all(include_str!("../fixtures/aniworld_all.html"))
             .into_iter()
             .map(|series| (series.slug, series.title))
             .collect();
@@ -608,6 +653,40 @@ mod tests {
                 ("lantern-road".to_owned(), "Lantern Road".to_owned()),
                 ("quiet-harbor".to_owned(), "Quiet Harbor".to_owned()),
             ]
+        );
+    }
+
+    #[test]
+    fn a_series_is_found_by_its_other_names() {
+        let html = include_str!("../fixtures/aniworld_all.html");
+        let slugs = |title| -> Vec<String> {
+            parse_aliases(html, title)
+                .into_iter()
+                .map(|series| series.slug)
+                .collect()
+        };
+        assert_eq!(slugs("Laternenweg"), ["lantern-road"]);
+        assert_eq!(slugs("Quiet Harbor"), ["quiet-harbor"]);
+        assert!(slugs("Lantern").is_empty());
+    }
+
+    #[test]
+    fn home_page_gives_the_new_titles() {
+        let latest = parse_latest(include_str!("../fixtures/aniworld_home.html"));
+        let summary: Vec<_> = latest
+            .iter()
+            .map(|series| (series.slug.as_str(), series.title.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("glass-harbor", "Glass Harbor"),
+                ("quiet-harbor", "Quiet Harbor")
+            ]
+        );
+        assert_eq!(
+            latest[0].cover_url.as_deref(),
+            Some("https://aniworld.to/media/images/channel/mobile/glass-harbor-ccc?format=jpg")
         );
     }
 
@@ -625,11 +704,11 @@ mod tests {
         );
         assert_eq!(
             series.summary.cover_url.as_deref(),
-            Some("https://aniworld.to/public/img/cover/lantern-road_220x330.jpg")
+            Some("https://aniworld.to/media/images/channel/desktop/lantern-road-aaa?format=jpg")
         );
         assert_eq!(series.seasons, [0, 1, 2]);
         assert_eq!(series.imdb_id.as_deref(), Some("tt0388629"));
-        let without = r#"<div class="series-title"><h1><span>X</span></h1></div>"#;
+        let without = "<h1>X</h1>";
         assert_eq!(parse_series("x", without).unwrap().imdb_id, None);
     }
 
@@ -657,18 +736,18 @@ mod tests {
                         Language::EnglishSub
                     ],
                 },
+                // No German title.
                 Episode {
                     season: 1,
                     number: 2,
                     title: "Rain on the Pass".into(),
                     languages: vec![Language::GermanSub],
                 },
-                // Flags that load lazily.
                 Episode {
                     season: 1,
                     number: 3,
                     title: "Die Brücke".into(),
-                    languages: vec![Language::GermanDub, Language::GermanSub],
+                    languages: vec![Language::GermanDub, Language::English],
                 },
             ]
         );
@@ -680,60 +759,54 @@ mod tests {
             .into_iter()
             .map(|link| (link.language, link.hoster, link.url))
             .collect();
-        let url = |id| format!("https://aniworld.to/redirect/{id}");
+        let url = |token| format!("https://aniworld.to/r?t={token}");
         assert_eq!(
             links,
             [
-                (Language::GermanDub, "voe".to_owned(), url(501)),
-                (Language::GermanDub, "filemoon".to_owned(), url(502)),
-                (Language::GermanSub, "voe".to_owned(), url(503)),
-                (Language::EnglishSub, "vidmoly".to_owned(), url(504)),
+                (Language::GermanDub, "voe".to_owned(), url("token-a")),
+                (Language::GermanDub, "filemoon".to_owned(), url("token-b")),
+                (Language::GermanSub, "voe".to_owned(), url("token-c")),
+                // On AniWorld the language id 2 is English subtitles, not English audio.
+                (Language::EnglishSub, "vidmoly".to_owned(), url("token-d")),
             ]
         );
     }
 
     #[test]
-    fn films_have_their_own_urls() {
+    fn films_are_season_zero() {
         assert_eq!(
             season_url("one-piece", 0),
-            "https://aniworld.to/anime/stream/one-piece/filme"
+            "https://aniworld.to/anime/one-piece/staffel-0"
         );
         assert_eq!(
             season_url("one-piece", 3),
-            "https://aniworld.to/anime/stream/one-piece/staffel-3"
+            "https://aniworld.to/anime/one-piece/staffel-3"
         );
     }
 
     #[test]
-    fn home_page_gives_the_newest_episodes() {
-        let found = parse_new_episodes(include_str!("../fixtures/aniworld_home.html"));
-        assert_eq!(found.len(), 3);
+    fn episode_links_give_slug_season_and_number() {
         assert_eq!(
-            found[0],
-            NewEpisode {
-                site: SiteId::AniWorld,
-                slug: "lantern-road".into(),
-                title: "Lantern Road: The Long Way Home".into(),
-                season: 1,
-                number: 8,
-                language: Some(Language::EnglishSub),
-                released: "21.11.2026 19:05".into(),
-            }
+            episode_from_href("/anime/one-piece/staffel-3/episode-12"),
+            Some(("one-piece".into(), 3, 12))
         );
         assert_eq!(
-            (found[1].number, found[1].language),
-            (1150, Some(Language::GermanDub))
+            episode_from_href("https://aniworld.to/anime/one-piece/staffel-0/episode-2"),
+            Some(("one-piece".into(), 0, 2))
         );
-        // Films are season 0.
+        assert_eq!(episode_from_href("/anime/one-piece"), None);
+        assert_eq!(episode_from_href("/anime/one-piece/staffel-1"), None);
         assert_eq!(
-            (found[2].season, found[2].number, found[2].language),
-            (0, 16, Some(Language::GermanSub))
+            series_slug("/anime/one-piece/staffel-1").as_deref(),
+            Some("one-piece")
         );
+        assert_eq!(series_slug("/genre/action"), None);
+        assert_eq!(series_slug("/anime/../x"), None);
     }
 
     #[test]
     fn new_episodes_page_gives_one_entry_per_episode_and_language() {
-        let found = parse_new_episodes(include_str!("../fixtures/aniworld_feed.html"));
+        let found = parse_feed(include_str!("../fixtures/aniworld_feed.html"));
         let entries: Vec<_> = found
             .iter()
             .map(|entry| {
@@ -747,46 +820,51 @@ mod tests {
                 (
                     ("lantern-road", 1, 9),
                     Some(Language::GermanDub),
-                    "28.11.2026"
+                    "28.11.2026 19:05"
                 ),
                 (
                     ("lantern-road", 1, 9),
                     Some(Language::GermanSub),
-                    "28.11.2026"
+                    "28.11.2026 19:05"
                 ),
                 (
                     ("glass-harbor", 2, 12),
-                    Some(Language::GermanSub),
-                    "27.11.2026"
+                    Some(Language::EnglishSub),
+                    "27.11.2026 14:10"
                 ),
                 (
                     ("glass-harbor", 2, 1),
                     Some(Language::GermanSub),
-                    "27.11.2026"
+                    "27.11.2026 14:00"
                 ),
                 (
                     ("lantern-road", 0, 3),
-                    Some(Language::EnglishSub),
-                    "26.11.2026"
+                    Some(Language::GermanSub),
+                    "26.11.2026 09:40"
                 ),
             ]
         );
-        assert_eq!(found[2].title, "Glass Harbor: The Second Tide");
+        assert_eq!(found[2].title, "Glass Harbor");
     }
 
     #[test]
-    fn calendar_page_gives_the_days_with_their_episodes() {
-        let days = parse_calendar(include_str!("../fixtures/aniworld_calendar.html"));
+    fn calendar_gives_today_and_the_next_six_days() {
+        let days: BTreeMap<String, Vec<Announced>> =
+            serde_json::from_str(include_str!("../fixtures/aniworld_calendar.json")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+        let days = parse_calendar(days, today);
         let summary: Vec<_> = days
             .iter()
             .map(|day| (day.weekday, day.date.as_str(), day.today, day.entries.len()))
             .collect();
+        // The day before and the one a week ahead are left out.
         assert_eq!(
             summary,
             [
-                (6, "21.11.2026", true, 2),
-                (7, "22.11.2026", false, 1),
-                (4, "26.11.2026", false, 1)
+                (6, "28.11.2026", true, 2),
+                (7, "29.11.2026", false, 1),
+                (1, "30.11.2026", false, 0),
+                (4, "03.12.2026", false, 1)
             ]
         );
         assert_eq!(
@@ -795,11 +873,11 @@ mod tests {
                 slug: "keroro".into(),
                 title: "KERORO☆".into(),
                 cover_url: Some(
-                    "https://aniworld.to/public/img/cover/keroro-stream-cover-GsXmMdD4FdyHojPhXtl49AUHkeQ5nH9v_200x300.png"
+                    "https://aniworld.to/media/images/channel/desktop/keroro-xu4vwukq?format=jpg"
                         .into()
                 ),
                 season: 1,
-                number: 8,
+                number: 9,
                 time: "02:10".into(),
                 language: Some(Language::GermanSub),
                 online: true,
@@ -807,47 +885,42 @@ mod tests {
         );
         // The same episode once more, in another language.
         assert_eq!(days[0].entries[1].language, Some(Language::EnglishSub));
-        // Not out yet: the link names only the series.
+        // Not out yet: the link names only the season.
         let upcoming = &days[1].entries[0];
         assert_eq!(
             (
                 upcoming.slug.as_str(),
                 upcoming.season,
                 upcoming.number,
-                upcoming.online
+                upcoming.online,
+                upcoming.language
             ),
-            ("blue-box", 2, 7, false)
+            ("blue-box", 2, 9, false, Some(Language::GermanDub))
         );
-        assert_eq!(upcoming.language, Some(Language::GermanDub));
-        let film = &days[2].entries[0];
+        let film = &days[3].entries[0];
         assert_eq!((film.season, film.number), (0, 22));
-    }
-
-    #[test]
-    fn episode_codes_name_season_and_episode() {
-        assert_eq!(episode_code("S02E07"), Some((2, 7)));
-        assert_eq!(episode_code("S32E155 "), Some((32, 155)));
-        assert_eq!(episode_code("Film 22"), Some((0, 22)));
-        assert_eq!(episode_code("Folge"), None);
-    }
-
-    #[test]
-    fn episode_links_give_slug_season_and_number() {
-        assert_eq!(
-            episode_from_href("/anime/stream/one-piece/staffel-3/episode-12"),
-            Some(("one-piece".into(), 3, 12))
-        );
-        assert_eq!(
-            episode_from_href("/anime/stream/one-piece/filme/film-2"),
-            Some(("one-piece".into(), 0, 2))
-        );
-        assert_eq!(episode_from_href("/anime/stream/one-piece"), None);
     }
 
     /// Talks to the real site: `cargo test -p kura-sites -- --ignored`.
     #[tokio::test]
     #[ignore]
     async fn live_site_still_matches_the_parsers() {
-        crate::live_check(&AniWorld::new(crate::http_client().unwrap()), "one piece").await;
+        let site = AniWorld::new(crate::http_client().unwrap());
+        crate::live_check(&site, "one piece").await;
+        assert!(!site.feed().await.unwrap().is_empty(), "feed is empty");
+        let days = site.calendar().await.unwrap();
+        assert!(days.iter().any(|day| day.today), "calendar has no today");
+        let films = site.episodes("one-piece", 0).await.unwrap();
+        assert!(!films.is_empty(), "no films");
+        // Renamed in the rebuild; the old address is gone.
+        assert!(matches!(
+            site.series("frieren-nach-dem-ende-der-reise").await,
+            Err(SiteError::NotFound(_))
+        ));
+        let moved = site
+            .moved("Frieren - Nach dem Ende der Reise")
+            .await
+            .unwrap();
+        assert_eq!(moved[0].slug, "frieren-beyond-journeys-end");
     }
 }

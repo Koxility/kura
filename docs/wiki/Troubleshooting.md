@@ -44,6 +44,14 @@ Providers change their pages from time to time. If a provider fails for every ep
 
 The site changed its pages. Check for a Kura update; if there is none yet, open an [issue](https://github.com/Koxility/kura/issues).
 
+## A download from AniWorld says "the site asks for a captcha"
+
+AniWorld sends its hoster links through a captcha check that only a browser passes, and Kura does not get around it. Open the episode on AniWorld in a browser, pick the language and the provider (VOE or Vidmoly), and let the player load. Then copy the address the player opened (in the browser's developer tools it is the player frame's address, for VOE e.g. `https://voe.sx/e/…`). In Kura's queue, open the title, click **Paste link** on the failed episode, paste the address, pick the language it plays in, and click **Download**.
+
+## A series is gone from AniWorld after its rebuild
+
+AniWorld gave some series a new address. Kura follows such a series by itself before each Auto-Sync run and when one of its downloads starts, as long as the new page has the same IMDb ID (or, without one, the only series of the same title). If it cannot be sure, the log says `… is gone from aniworld … and no sure match turned up`; open the series' new page in Kura and queue it from there.
+
 ## No IMDb ID dialog, or the wrong ID
 
 The dialog only appears when the site has no ID. When the site has an ID, Kura always uses it and it cannot be overridden in Kura. If it is wrong, tell the site; renaming the folder by hand does not help, because new episodes are saved under the ID Kura has stored for the series.

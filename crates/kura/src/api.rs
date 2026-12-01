@@ -101,6 +101,7 @@ fn router(core: Arc<Core>) -> Router {
         .route("/queue/clear", post(clear_finished))
         .route("/queue/{id}/cancel", post(cancel))
         .route("/queue/{id}/retry", post(retry))
+        .route("/queue/{id}/link", post(set_link))
         .route("/requests", get(requests).post(create_request))
         .route("/requests/clear", post(clear_requests))
         .route("/requests/{id}/cancel", post(cancel_request))
@@ -194,9 +195,10 @@ impl From<CoreError> for ApiError {
             CoreError::Invalid(_)
             | CoreError::Folder(..)
             | CoreError::Site(SiteError::BadSlug(_)) => StatusCode::BAD_REQUEST,
-            CoreError::UnknownSite | CoreError::SiteDisabled | CoreError::UnknownJob => {
-                StatusCode::NOT_FOUND
-            }
+            CoreError::UnknownSite
+            | CoreError::SiteDisabled
+            | CoreError::UnknownJob
+            | CoreError::Site(SiteError::NotFound(_)) => StatusCode::NOT_FOUND,
             CoreError::TooManyLogins(_)
             | CoreError::TooManyResets(_)
             | CoreError::TooManyTries(_) => StatusCode::TOO_MANY_REQUESTS,
@@ -1191,6 +1193,23 @@ async fn retry(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "queued": core.retry(id, admin.id)? })))
+}
+
+/// A hoster link pasted from a browser, and the language it is in.
+#[derive(Deserialize)]
+struct PastedLink {
+    link: String,
+    language: Option<Language>,
+}
+
+async fn set_link(
+    State(core): App,
+    _: Admin,
+    Path(id): Path<i64>,
+    Json(pasted): Json<PastedLink>,
+) -> ApiResult<Json<Value>> {
+    let queued = core.set_link(id, &pasted.link, pasted.language)?;
+    Ok(Json(json!({ "queued": queued })))
 }
 
 // Requests

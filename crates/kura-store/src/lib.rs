@@ -166,6 +166,11 @@ const AUTO_SYNC_REPORT: &str = "
 ALTER TABLE sync_runs ADD COLUMN report TEXT;
 ";
 
+/// 1.5.5: a hoster link pasted for a download, for sites that ask for a captcha first.
+const PASTED_LINK: &str = "
+ALTER TABLE jobs ADD COLUMN link TEXT;
+";
+
 /// What became of an invite link that someone used to create an account.
 #[derive(Debug, PartialEq)]
 pub enum Redeemed {
@@ -190,7 +195,7 @@ pub enum EmailConfirmed {
 }
 
 const JOB_COLUMNS: &str = "id, site, slug, season, episode, series_title, state, progress, error, path, \
-     language, hoster, dir, hidden, queued_at, imdb_id, started_at, replaces";
+     language, hoster, dir, hidden, queued_at, imdb_id, started_at, replaces, link";
 
 const REQUEST_COLUMNS: &str = "r.id, r.user_id, u.name, r.site, r.slug, r.series_title, r.picked, \
      r.language, r.hoster, r.imdb_id, r.state, r.created_at";
@@ -271,6 +276,7 @@ impl Store {
             M::up(EMAIL_CHANGES),
             M::up(AUTO_SYNC_STATE),
             M::up(AUTO_SYNC_REPORT),
+            M::up(PASTED_LINK),
         ])
         .to_latest(&mut conn)?;
         Ok(Self {
@@ -867,7 +873,7 @@ impl Store {
                          user_id = excluded.user_id, language = excluded.language,
                          hoster = excluded.hoster, dir = excluded.dir,
                          queued_at = excluded.queued_at, imdb_id = excluded.imdb_id,
-                         replaces = excluded.replaces
+                         replaces = excluded.replaces, link = NULL
                      WHERE state IN ('failed', 'cancelled') OR (?12 AND state = 'done')
                  RETURNING id",
                 params![
@@ -993,6 +999,33 @@ impl Store {
         Ok(())
     }
 
+    /// Gives a series its new address after the site moved it: its downloads, requests and
+    /// the last Auto-Sync check follow. An episode already known under the new address keeps
+    /// its record there; the old one stays behind.
+    pub fn move_title(&self, site: SiteId, from: &str, to: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let site = site.as_str();
+        tx.execute(
+            "UPDATE OR IGNORE jobs SET slug = ?3 WHERE site = ?1 AND slug = ?2",
+            params![site, from, to],
+        )?;
+        tx.execute(
+            "UPDATE requests SET slug = ?3 WHERE site = ?1 AND slug = ?2",
+            params![site, from, to],
+        )?;
+        tx.execute(
+            "UPDATE OR IGNORE sync_titles SET slug = ?3 WHERE site = ?1 AND slug = ?2",
+            params![site, from, to],
+        )?;
+        tx.execute(
+            "DELETE FROM sync_titles WHERE site = ?1 AND slug = ?2",
+            params![site, from],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// What the last Auto-Sync check of each title found, as saved.
     pub fn sync_results(&self) -> Result<Vec<(SiteId, String, String)>> {
         let conn = self.conn();
@@ -1081,6 +1114,18 @@ impl Store {
     /// Why a running download starts again, shown until it ends.
     pub fn note_retry(&self, id: i64, note: &str) -> Result<()> {
         self.update_running("progress = 0, error = ?2", params![id, note])
+    }
+
+    /// Queues a failed or cancelled download again with a pasted hoster link, and the language
+    /// that link is in. Returns whether it was queued.
+    pub fn set_link(&self, id: i64, link: &str, language: Option<Language>) -> Result<bool> {
+        let changed = self.conn().execute(
+            "UPDATE jobs SET link = ?2, language = COALESCE(?3, language), state = 'queued',
+                 progress = 0, error = NULL, hidden = 0
+             WHERE id = ?1 AND state IN ('failed', 'cancelled')",
+            params![id, link, language.map(Language::as_str)],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn fail(&self, id: i64, error: &str) -> Result<()> {
@@ -1260,6 +1305,7 @@ fn job(row: &Row) -> rusqlite::Result<Job> {
             })?,
             None => Vec::new(),
         },
+        link: row.get(18)?,
     })
 }
 
@@ -1523,6 +1569,86 @@ mod tests {
         );
         assert_eq!(store.claim_next().unwrap().unwrap().episode, episode(2));
         assert!(store.claim_next().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_moved_title_takes_its_downloads_and_checks_along() {
+        let (store, admin) = store_with_admin();
+        let old = |number| EpisodeId {
+            slug: "old-name".into(),
+            ..episode(number)
+        };
+        let new = |number| EpisodeId {
+            slug: "new-name".into(),
+            ..episode(number)
+        };
+        store.enqueue(&new_job(&old(1), admin.id)).unwrap();
+        store.enqueue(&new_job(&old(2), admin.id)).unwrap();
+        // Episode 2 was queued again under the new address already.
+        store.enqueue(&new_job(&new(2), admin.id)).unwrap();
+        store
+            .save_sync_result(SiteId::AniWorld, "old-name", "{}")
+            .unwrap();
+
+        store
+            .move_title(SiteId::AniWorld, "old-name", "new-name")
+            .unwrap();
+        let slugs: Vec<_> = store
+            .jobs()
+            .unwrap()
+            .into_iter()
+            .map(|job| (job.episode.slug, job.episode.number))
+            .collect();
+        assert_eq!(
+            slugs,
+            [
+                ("new-name".to_owned(), 1),
+                ("old-name".to_owned(), 2),
+                ("new-name".to_owned(), 2)
+            ]
+        );
+        let checks = store.sync_results().unwrap();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].1, "new-name");
+    }
+
+    #[test]
+    fn a_pasted_link_queues_a_failed_job_again_until_it_is_queued_anew() {
+        let (store, admin) = store_with_admin();
+        let id = store
+            .enqueue(&new_job(&episode(1), admin.id))
+            .unwrap()
+            .unwrap();
+        let link = "https://voe.example/e/abc";
+        // Only a failed or cancelled job takes a link.
+        assert!(!store.set_link(id, link, None).unwrap());
+        store.claim_next().unwrap();
+        store.fail(id, "captcha").unwrap();
+        assert!(
+            store
+                .set_link(id, link, Some(Language::EnglishSub))
+                .unwrap()
+        );
+        let job = &store.jobs().unwrap()[0];
+        assert_eq!(
+            (
+                job.state,
+                job.error.as_deref(),
+                job.link.as_deref(),
+                job.language
+            ),
+            (
+                JobState::Queued,
+                None,
+                Some(link),
+                Some(Language::EnglishSub)
+            )
+        );
+        // Queued again in the usual way, it goes back to the site's links.
+        store.claim_next().unwrap();
+        store.fail(id, "broken").unwrap();
+        store.enqueue(&new_job(&episode(1), admin.id)).unwrap();
+        assert_eq!(store.jobs().unwrap()[0].link, None);
     }
 
     #[test]

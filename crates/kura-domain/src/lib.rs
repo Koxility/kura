@@ -211,6 +211,10 @@ pub struct Job {
     /// when a better language of an episode came out. Not sent to the browser.
     #[serde(skip)]
     pub replaces: Vec<String>,
+    /// A hoster link pasted for this download, used instead of the site's links: the way
+    /// past a site that asks for a captcha before it sends on to the hoster.
+    #[serde(default)]
+    pub link: Option<String>,
 }
 
 impl Job {
