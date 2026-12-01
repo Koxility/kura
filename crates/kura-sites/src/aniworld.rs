@@ -34,6 +34,9 @@ pub struct AniWorld {
     http: reqwest::Client,
     /// The home page and when it was fetched.
     home: Mutex<Option<(Instant, Arc<String>)>>,
+    /// The check the episode pages last asked for before their hoster links, so the log
+    /// says when it changes and not on every episode.
+    gate: Mutex<Option<String>>,
 }
 
 impl AniWorld {
@@ -41,6 +44,7 @@ impl AniWorld {
         Self {
             http,
             home: Mutex::default(),
+            gate: Mutex::default(),
         }
     }
 
@@ -163,6 +167,17 @@ impl Site for AniWorld {
     async fn links(&self, episode: &EpisodeId) -> Result<Vec<HosterLink>> {
         let season = season_url(check_slug(&episode.slug)?, episode.season);
         let html = get(&self.http, &format!("{season}/episode-{}", episode.number)).await?;
+        let tier = gate_tier(&html);
+        let mut last = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        if *last != tier {
+            match &tier {
+                Some(tier) => {
+                    tracing::info!("AniWorld asks for a check before its hoster links: {tier}")
+                }
+                None => tracing::info!("AniWorld asks for no check before its hoster links"),
+            }
+            last.clone_from(&tier);
+        }
         Ok(parse_links(&html))
     }
 }
@@ -539,6 +554,19 @@ fn calendar_entry(entry: Announced) -> Option<CalendarEntry> {
     })
 }
 
+/// The check an episode page will ask for before it sends on to a hoster, as the page names
+/// it, e.g. `turnstile_altcha`; `None` for no check.
+fn gate_tier(html: &str) -> Option<String> {
+    let doc = Html::parse_document(html);
+    let tier = first_attr(
+        doc.root_element(),
+        "#episode-redirect-gate-root[data-redirect-gate-tier]",
+        "data-redirect-gate-tier",
+    )?
+    .trim();
+    (!tier.is_empty() && tier != "none").then(|| tier.to_owned())
+}
+
 /// The buttons of the player: one per hoster and language. The generic "Anbieter" entry is
 /// not a hoster.
 fn parse_links(html: &str) -> Vec<HosterLink> {
@@ -770,6 +798,15 @@ mod tests {
                 (Language::EnglishSub, "vidmoly".to_owned(), url("token-d")),
             ]
         );
+    }
+
+    #[test]
+    fn episode_page_names_the_check_before_its_hoster_links() {
+        let html = include_str!("../fixtures/aniworld_episode.html");
+        assert_eq!(gate_tier(html).as_deref(), Some("turnstile_altcha"));
+        let open = r#"<div id="episode-redirect-gate-root" data-redirect-gate-tier="none"></div>"#;
+        assert_eq!(gate_tier(open), None);
+        assert_eq!(gate_tier("<html></html>"), None);
     }
 
     #[test]

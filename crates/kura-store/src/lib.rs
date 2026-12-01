@@ -166,7 +166,9 @@ const AUTO_SYNC_REPORT: &str = "
 ALTER TABLE sync_runs ADD COLUMN report TEXT;
 ";
 
-/// 1.5.5: a hoster link pasted for a download, for sites that ask for a captcha first.
+/// 1.5.5 as first released: a hoster link pasted for a download. No longer used, but the
+/// migration stays: databases that ran it count it, and a migration list shorter than
+/// their count would refuse to open them.
 const PASTED_LINK: &str = "
 ALTER TABLE jobs ADD COLUMN link TEXT;
 ";
@@ -195,7 +197,7 @@ pub enum EmailConfirmed {
 }
 
 const JOB_COLUMNS: &str = "id, site, slug, season, episode, series_title, state, progress, error, path, \
-     language, hoster, dir, hidden, queued_at, imdb_id, started_at, replaces, link";
+     language, hoster, dir, hidden, queued_at, imdb_id, started_at, replaces";
 
 const REQUEST_COLUMNS: &str = "r.id, r.user_id, u.name, r.site, r.slug, r.series_title, r.picked, \
      r.language, r.hoster, r.imdb_id, r.state, r.created_at";
@@ -873,7 +875,7 @@ impl Store {
                          user_id = excluded.user_id, language = excluded.language,
                          hoster = excluded.hoster, dir = excluded.dir,
                          queued_at = excluded.queued_at, imdb_id = excluded.imdb_id,
-                         replaces = excluded.replaces, link = NULL
+                         replaces = excluded.replaces
                      WHERE state IN ('failed', 'cancelled') OR (?12 AND state = 'done')
                  RETURNING id",
                 params![
@@ -1116,18 +1118,6 @@ impl Store {
         self.update_running("progress = 0, error = ?2", params![id, note])
     }
 
-    /// Queues a failed or cancelled download again with a pasted hoster link, and the language
-    /// that link is in. Returns whether it was queued.
-    pub fn set_link(&self, id: i64, link: &str, language: Option<Language>) -> Result<bool> {
-        let changed = self.conn().execute(
-            "UPDATE jobs SET link = ?2, language = COALESCE(?3, language), state = 'queued',
-                 progress = 0, error = NULL, hidden = 0
-             WHERE id = ?1 AND state IN ('failed', 'cancelled')",
-            params![id, link, language.map(Language::as_str)],
-        )?;
-        Ok(changed > 0)
-    }
-
     pub fn fail(&self, id: i64, error: &str) -> Result<()> {
         self.update_running("state = 'failed', error = ?2", params![id, error])
     }
@@ -1305,7 +1295,6 @@ fn job(row: &Row) -> rusqlite::Result<Job> {
             })?,
             None => Vec::new(),
         },
-        link: row.get(18)?,
     })
 }
 
@@ -1610,45 +1599,6 @@ mod tests {
         let checks = store.sync_results().unwrap();
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].1, "new-name");
-    }
-
-    #[test]
-    fn a_pasted_link_queues_a_failed_job_again_until_it_is_queued_anew() {
-        let (store, admin) = store_with_admin();
-        let id = store
-            .enqueue(&new_job(&episode(1), admin.id))
-            .unwrap()
-            .unwrap();
-        let link = "https://voe.example/e/abc";
-        // Only a failed or cancelled job takes a link.
-        assert!(!store.set_link(id, link, None).unwrap());
-        store.claim_next().unwrap();
-        store.fail(id, "captcha").unwrap();
-        assert!(
-            store
-                .set_link(id, link, Some(Language::EnglishSub))
-                .unwrap()
-        );
-        let job = &store.jobs().unwrap()[0];
-        assert_eq!(
-            (
-                job.state,
-                job.error.as_deref(),
-                job.link.as_deref(),
-                job.language
-            ),
-            (
-                JobState::Queued,
-                None,
-                Some(link),
-                Some(Language::EnglishSub)
-            )
-        );
-        // Queued again in the usual way, it goes back to the site's links.
-        store.claim_next().unwrap();
-        store.fail(id, "broken").unwrap();
-        store.enqueue(&new_job(&episode(1), admin.id)).unwrap();
-        assert_eq!(store.jobs().unwrap()[0].link, None);
     }
 
     #[test]

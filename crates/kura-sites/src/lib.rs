@@ -109,6 +109,9 @@ pub fn http_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .dns_resolver(guard::resolver())
         .redirect(guard::redirects())
+        // A session as a browser keeps it: the hoster links of an episode go out with the
+        // cookies its page set.
+        .cookie_store(true)
         // Both sites answer a browser user agent; others are not guaranteed.
         .user_agent("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")
         .timeout(Duration::from_secs(30))

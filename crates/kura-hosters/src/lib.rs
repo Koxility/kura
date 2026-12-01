@@ -32,8 +32,8 @@ pub enum HosterError {
 }
 
 /// What a download that hit a site's captcha check says.
-pub const SITE_GATE: &str = "the site asks for a captcha before it sends on to the hoster; \
-     open the episode in a browser, copy the hoster's link and paste it into the download";
+pub const SITE_GATE: &str = "the site asks for a browser check (Cloudflare Turnstile) before \
+     it sends on to the hoster; Kura cannot pass it";
 
 impl HosterError {
     /// Whether asking again may work. Hosters also answer 404 for a moment for videos that
@@ -155,7 +155,7 @@ mod tests {
         assert!(!is_site_gate(include_str!("../fixtures/voe_player.html")));
         assert!(!is_site_gate(include_str!("../fixtures/vidmoly.html")));
         assert!(!HosterError::SiteGate.is_temporary());
-        assert!(HosterError::SiteGate.to_string().contains("captcha"));
+        assert!(HosterError::SiteGate.to_string().contains("browser check"));
     }
 
     /// Talks to a real site and the real hosters: `cargo test -p kura-hosters -- --ignored`.
@@ -176,10 +176,10 @@ mod tests {
                 .iter()
                 .find(|link| link.hoster == hoster.name())
                 .unwrap_or_else(|| panic!("the episode has no {} link", hoster.name()));
-            // While AniWorld shows its captcha check, only a pasted link gets to the hoster.
+            // While AniWorld asks this connection for its browser check, no link gets through.
             let stream = match hoster.resolve(&link.url).await {
                 Err(HosterError::SiteGate) => {
-                    println!("{}: the site asks for its captcha", hoster.name());
+                    println!("{}: the site asks for its browser check", hoster.name());
                     continue;
                 }
                 answer => answer.unwrap(),

@@ -616,29 +616,6 @@ impl Core {
         Ok(queued.is_some())
     }
 
-    /// Queues a failed or cancelled download again with a hoster link pasted from a browser,
-    /// for a site that asks for a captcha before it sends on to the hoster. `language` is the
-    /// one the link is in; `None` keeps the download's. Returns whether it was queued.
-    pub fn set_link(&self, id: i64, link: &str, language: Option<Language>) -> Result<bool> {
-        let link = link.trim();
-        let url = reqwest::Url::parse(link)
-            .map_err(|_| CoreError::Invalid("the link is not a web address"))?;
-        if url.scheme() != "https" || !kura_sites::guard::allowed(&url) {
-            return Err(CoreError::Invalid(
-                "the link must be an https address on the internet",
-            ));
-        }
-        if link.len() > 2_048 {
-            return Err(CoreError::Invalid("the link is too long"));
-        }
-        if !self.store.jobs()?.iter().any(|job| job.id == id) {
-            return Err(CoreError::UnknownJob);
-        }
-        let queued = self.store.set_link(id, link, language)?;
-        self.changed();
-        Ok(queued)
-    }
-
     /// Takes finished, failed and cancelled downloads off the queue page and returns how
     /// many. They stay known, so nothing is downloaded twice.
     pub fn clear_finished(&self) -> Result<usize> {
@@ -741,38 +718,20 @@ impl Core {
     async fn process(&self, job: &Job) -> std::result::Result<(PathBuf, Language), String> {
         let settings = self.store.settings().map_err(|err| err.to_string())?;
         let site = self.site(job.episode.site).map_err(|err| err.to_string())?;
-        // A pasted link stands for itself, in the download's language; every hoster Kura
-        // knows may be the one it belongs to.
-        let links = match &job.link {
-            Some(link) => {
-                let language = job
-                    .language
-                    .or_else(|| settings.languages.first().copied())
-                    .unwrap_or(Language::GermanDub);
-                self.hosters
-                    .iter()
-                    .map(|hoster| HosterLink {
-                        language,
-                        hoster: hoster.name().to_owned(),
-                        url: link.clone(),
-                    })
-                    .collect()
+        let links = match site.links(&job.episode).await {
+            // The site may have given the series a new address.
+            Err(SiteError::NotFound(page)) => {
+                let moved = self.follow_moved(job.episode.site, &job.episode.slug).await;
+                let Ok(Some(slug)) = moved else {
+                    return Err(format!("the site has no page at {page}"));
+                };
+                let episode = EpisodeId {
+                    slug,
+                    ..job.episode.clone()
+                };
+                site.links(&episode).await.map_err(|err| err.to_string())?
             }
-            None => match site.links(&job.episode).await {
-                // The site may have given the series a new address.
-                Err(SiteError::NotFound(page)) => {
-                    let moved = self.follow_moved(job.episode.site, &job.episode.slug).await;
-                    let Ok(Some(slug)) = moved else {
-                        return Err(format!("the site has no page at {page}"));
-                    };
-                    let episode = EpisodeId {
-                        slug,
-                        ..job.episode.clone()
-                    };
-                    site.links(&episode).await.map_err(|err| err.to_string())?
-                }
-                links => links.map_err(|err| err.to_string())?,
-            },
+            links => links.map_err(|err| err.to_string())?,
         };
         let format = settings.output_format;
         let template = naming::effective_template(&settings);
@@ -793,20 +752,10 @@ impl Core {
             target_path(dir, &template, job, language, format, existing.as_deref())
         };
 
-        let languages = match (&job.link, job.language) {
-            (Some(_), _) => links.iter().map(|link| link.language).take(1).collect(),
-            (None, Some(picked)) => vec![picked],
-            (None, None) => settings.languages,
-        };
+        let languages = job
+            .language
+            .map_or(settings.languages, |picked| vec![picked]);
         let mut hosters = settings.hosters;
-        if job.link.is_some() {
-            // Hosters left out of the settings are still tried for a pasted link.
-            for hoster in &self.hosters {
-                if !hosters.iter().any(|name| name == hoster.name()) {
-                    hosters.push(hoster.name().to_owned());
-                }
-            }
-        }
         if let Some(picked) = &job.hoster {
             hosters.retain(|name| name != picked);
             hosters.insert(0, picked.clone());
@@ -837,13 +786,8 @@ impl Core {
             .iter()
             .all(|failure| failure.ends_with(kura_hosters::SITE_GATE))
         {
-            // Every link met the site's captcha check; that is the one thing to say.
+            // Every link met the site's check; that is the one thing to say.
             Err(kura_hosters::SITE_GATE.to_owned())
-        } else if job.link.is_some() {
-            Err(format!(
-                "the pasted link did not lead to a stream: {}",
-                failures.join("; ")
-            ))
         } else {
             Err(failures.join("; "))
         }

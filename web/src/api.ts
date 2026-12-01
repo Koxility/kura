@@ -46,8 +46,6 @@ export interface Job {
   hidden: boolean;
   queued_at: number;
   imdb_id: string | null;
-  /** A hoster link pasted for this download, used instead of the site's links. */
-  link?: string | null;
   /** Filled in from live events, not sent by the server. */
   bytes?: number;
   speed?: number;
