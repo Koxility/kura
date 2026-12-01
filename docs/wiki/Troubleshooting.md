@@ -44,14 +44,6 @@ Providers change their pages from time to time. If a provider fails for every ep
 
 The site changed its pages. Check for a Kura update; if there is none yet, open an [issue](https://github.com/Koxility/kura/issues).
 
-## A download from AniWorld says "the site asks for a browser check"
-
-AniWorld can ask a connection for a browser check (Cloudflare Turnstile) before it sends on to a hoster; whether it does depends on the site, not on Kura. Kura follows AniWorld's links the way it follows SerienStream's and does not get around the check. When the check comes, Kura's log says which one, e.g. `AniWorld asks for a check before its hoster links: turnstile_altcha` (`docker compose logs kura`); please add that line to an [issue](https://github.com/Koxility/kura/issues).
-
-## A series is gone from AniWorld after its rebuild
-
-AniWorld gave some series a new address. Kura follows such a series by itself before each Auto-Sync run and when one of its downloads starts, as long as the new page has the same IMDb ID (or, without one, the only series of the same title). If it cannot be sure, the log says `… is gone from aniworld … and no sure match turned up`; open the series' new page in Kura and queue it from there.
-
 ## No IMDb ID dialog, or the wrong ID
 
 The dialog only appears when the site has no ID. When the site has an ID, Kura always uses it and it cannot be overridden in Kura. If it is wrong, tell the site; renaming the folder by hand does not help, because new episodes are saved under the ID Kura has stored for the series.
