@@ -48,24 +48,6 @@
   margin: 0;
 }
 
-/* The form for a pasted hoster link, on its own line under the episode. */
-.episodes > li:has(.paste) {
-  flex-wrap: wrap;
-}
-
-.paste {
-  display: flex;
-  flex: 0 0 100%;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.paste > p {
-  flex: 0 0 100%;
-  margin: 0;
-}
-
 /* Phones: code, language, state and button on one line; the error or the speed below. */
 @media (max-width: 720px) {
   .episodes {

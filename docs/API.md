@@ -41,7 +41,6 @@ Sites are `aniworld` or `serienstream`; languages are `german_dub`, `german_sub`
 | `GET /series/{site}/{slug}/downloaded?title=…&imdb=…` | user | `[season, episode]` pairs already in a library |
 | `GET /queue` | user | Downloads with their state and progress |
 | `POST /queue` | admin | Queue: `{ site, slug, all \| seasons \| episodes, language?, hoster?, library?, imdb_id? }`; answers `{ queued }` |
-| `POST /queue/{id}/link` | admin | Queue a failed or cancelled download again with a hoster link pasted from a browser: `{ link, language? }`, for a site that asks for a captcha first; answers `{ queued }` |
 | `GET /requests` · `POST /requests` | user | Own requests; a user asks with the same body as `POST /queue` |
 | `GET /events` | user | Server-sent events: `queue_changed`, `requests_changed`, `progress` |
 | `GET /theme/songs` · `GET /theme/songs/{id}` | user | The background songs, and one song's MP3 |

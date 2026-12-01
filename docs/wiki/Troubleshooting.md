@@ -44,9 +44,9 @@ Providers change their pages from time to time. If a provider fails for every ep
 
 The site changed its pages. Check for a Kura update; if there is none yet, open an [issue](https://github.com/Koxility/kura/issues).
 
-## A download from AniWorld says "the site asks for a captcha"
+## A download from AniWorld says "the site asks for a browser check"
 
-AniWorld sends its hoster links through a captcha check that only a browser passes, and Kura does not get around it. Open the episode on AniWorld in a browser, pick the language and the provider (VOE or Vidmoly), and let the player load. Then copy the address the player opened (in the browser's developer tools it is the player frame's address, for VOE e.g. `https://voe.sx/e/…`). In Kura's queue, open the title, click **Paste link** on the failed episode, paste the address, pick the language it plays in, and click **Download**.
+AniWorld can ask a connection for a browser check (Cloudflare Turnstile) before it sends on to a hoster; whether it does depends on the site, not on Kura. Kura follows AniWorld's links the way it follows SerienStream's and does not get around the check. When the check comes, Kura's log says which one, e.g. `AniWorld asks for a check before its hoster links: turnstile_altcha` (`docker compose logs kura`); please add that line to an [issue](https://github.com/Koxility/kura/issues).
 
 ## A series is gone from AniWorld after its rebuild
 

@@ -16,7 +16,7 @@ AniWorld rebuilt its website, and nearly everything Kura did with it stopped wor
 
 ### Changed
 
-- **AniWorld asks for a captcha before it sends on to a hoster.** Its hoster links now go through a check that only a browser passes, so a download from AniWorld can end with "the site asks for a captcha" instead of starting. Kura does not get around the check. Instead, **Paste link** on a failed or cancelled download in the queue takes the hoster's address copied in the browser (for VOE e.g. `https://voe.sx/e/…`) and the language it plays in, and downloads from there (`POST /queue/{id}/link` in the API).
+- **AniWorld's hoster links work like SerienStream's**: the episode page's link is followed to the hoster, with the session the page started, as a browser keeps it. AniWorld can ask some connections for a browser check (Cloudflare Turnstile) before it sends on to a hoster. Kura does not get around that check; a download that meets it fails with "the site asks for a browser check" instead of the misleading "no stream found", and Kura's log names the check the site asked for (`AniWorld asks for a check before its hoster links: …`).
 - Films and specials on AniWorld are season 0 with the same addresses as every other season; numbers stay as they were.
 - AniWorld's search sends covers with its results, so no title page is read for them any more.
 - The calendar shows today and the next six days, read from the site's calendar data.

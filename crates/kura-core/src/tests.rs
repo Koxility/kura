@@ -171,6 +171,7 @@ impl Hoster for FakeHoster {
         if url.contains("gone") {
             return Err(HosterError::NoStream("fake"));
         }
+        // The site's captcha check instead of the hoster.
         if url.contains("gate") {
             return Err(HosterError::SiteGate);
         }
@@ -437,7 +438,7 @@ async fn a_failed_download_lists_every_attempt_and_can_be_retried() {
 }
 
 #[tokio::test]
-async fn a_site_asking_for_a_captcha_says_so_and_a_pasted_link_gets_the_episode() {
+async fn a_site_asking_for_a_captcha_says_so() {
     let s = setup(
         vec![
             link(Language::GermanDub, "voe", "https://site/r?gate-a"),
@@ -448,31 +449,8 @@ async fn a_site_asking_for_a_captcha_says_so_and_a_pasted_link_gets_the_episode(
     );
     s.queue(first(), Choices::default()).await.unwrap();
     let jobs = states(&s.core, &[JobState::Failed]).await;
+    // One plain sentence, not one per hoster and language.
     assert_eq!(jobs[0].error.as_deref(), Some(kura_hosters::SITE_GATE));
-
-    for bad in [
-        "not a link",
-        "http://voe.example/e/abc",
-        "https://127.0.0.1/e/abc",
-    ] {
-        let refused = s.core.set_link(jobs[0].id, bad, None);
-        assert!(matches!(refused, Err(CoreError::Invalid(_))), "{bad}");
-    }
-    assert!(matches!(
-        s.core.set_link(999, "https://voe.example/e/abc", None),
-        Err(CoreError::UnknownJob)
-    ));
-
-    let pasted = "https://voe.example/e/abc";
-    let queued = s
-        .core
-        .set_link(jobs[0].id, pasted, Some(Language::EnglishSub));
-    assert!(queued.unwrap());
-    let jobs = states(&s.core, &[JobState::Done]).await;
-    assert_eq!(jobs[0].language, Some(Language::EnglishSub));
-    let downloads = s.downloads.lock().unwrap();
-    assert_eq!(downloads.len(), 1);
-    assert_eq!(downloads[0].0, pasted);
 }
 
 impl Setup {
@@ -912,7 +890,6 @@ fn titles_become_safe_folder_names() {
         imdb_id: imdb_id.map(str::to_owned),
         started_at: None,
         replaces: Vec::new(),
-        link: None,
     };
     let path = |imdb| {
         let template = "{title} {episodenumber}";

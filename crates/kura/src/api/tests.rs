@@ -191,7 +191,6 @@ async fn settings_and_users_are_for_admins() {
         "/queue/clear",
         "/queue/1/cancel",
         "/queue/1/retry",
-        "/queue/1/link",
         "/autosync/run",
         "/requests/1/accept",
         "/requests/1/reject",
@@ -326,12 +325,6 @@ async fn bad_requests_get_clear_answers() {
     assert_eq!(cancel.await, (200, json!({ "cancelled": false })));
     let retry = server.call(Method::POST, "/queue/42/retry", &admin, Value::Null);
     assert_eq!(retry.await.0, 404);
-    let pasted = json!({ "link": "https://voe.example/e/abc", "language": "english_sub" });
-    let link = server.call(Method::POST, "/queue/42/link", &admin, pasted);
-    assert_eq!(link.await.0, 404);
-    let local = json!({ "link": "https://192.168.1.1/e/abc" });
-    let link = server.call(Method::POST, "/queue/42/link", &admin, local);
-    assert_eq!(link.await.0, 400);
 
     // Pages of the web app are served for any other path.
     let page = server
@@ -387,7 +380,6 @@ fn users_see_jobs_without_server_paths() {
         imdb_id: None,
         started_at: None,
         replaces: Vec::new(),
-        link: None,
     };
     let mut libraries = vec!["/media".to_owned(), "/media/anime".to_owned()];
 
