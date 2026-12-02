@@ -781,17 +781,15 @@ impl Core {
     async fn process(&self, job: &Job) -> std::result::Result<(PathBuf, Language), String> {
         let settings = self.store.settings().map_err(|err| err.to_string())?;
         let site = self.site(job.episode.site).map_err(|err| err.to_string())?;
-        let links = match site.links(&job.episode).await {
+        let mut episode = job.episode.clone();
+        let mut links = match site.links(&episode).await {
             // The site may have given the series a new address.
             Err(SiteError::NotFound(page)) => {
-                let moved = self.follow_moved(job.episode.site, &job.episode.slug).await;
+                let moved = self.follow_moved(episode.site, &episode.slug).await;
                 let Ok(Some(slug)) = moved else {
                     return Err(format!("the site has no page at {page}"));
                 };
-                let episode = EpisodeId {
-                    slug,
-                    ..job.episode.clone()
-                };
+                episode.slug = slug;
                 site.links(&episode).await.map_err(|err| err.to_string())?
             }
             links => links.map_err(|err| err.to_string())?,
@@ -825,24 +823,50 @@ impl Core {
         }
 
         let mut failures = Vec::new();
-        for &language in &languages {
-            for name in &hosters {
-                let Some(hoster) = self.hosters.iter().find(|hoster| hoster.name() == name) else {
-                    continue;
-                };
-                let wanted = |link: &&HosterLink| link.language == language && link.hoster == *name;
-                for link in links.iter().filter(wanted) {
-                    let target = target(language);
-                    let fetched = self.fetch(job.id, hoster.as_ref(), link, &target, format);
-                    match fetched.await {
-                        Ok(()) => return Ok((target, language)),
-                        Err(reason) => {
-                            failures.push(format!("{name}, {}: {reason}", language.as_str()));
+        // A second round with fresh links when the first met the site's check or an expired
+        // link: the episode page hands out new ones.
+        for round in 1..=2 {
+            let mut stale = false;
+            for &language in &languages {
+                for name in &hosters {
+                    let Some(hoster) = self.hosters.iter().find(|hoster| hoster.name() == name)
+                    else {
+                        continue;
+                    };
+                    let wanted =
+                        |link: &&HosterLink| link.language == language && link.hoster == *name;
+                    for link in links.iter().filter(wanted) {
+                        let target = target(language);
+                        let fetched = self.fetch(job.id, hoster.as_ref(), link, &target, format);
+                        match fetched.await {
+                            Ok(()) => return Ok((target, language)),
+                            Err(failure) => {
+                                stale |= failure.fresh_link;
+                                let language = language.as_str();
+                                failures.push(format!("{name}, {language}: {}", failure.reason));
+                            }
                         }
                     }
                 }
             }
+            if !stale || round == 2 {
+                break;
+            }
+            tracing::info!(
+                "download {}: the site's links met its check or expired; reading them again",
+                job.id
+            );
+            match site.links(&episode).await {
+                Ok(fresh) => links = fresh,
+                Err(err) => {
+                    failures.push(err.to_string());
+                    break;
+                }
+            }
         }
+        // The second round may fail as the first did; each reason is said once.
+        let mut said = std::collections::HashSet::new();
+        failures.retain(|failure| said.insert(failure.clone()));
         if failures.is_empty() {
             Err("no link in a wanted language from a supported hoster".to_owned())
         } else if failures
@@ -865,20 +889,24 @@ impl Core {
         link: &HosterLink,
         target: &Path,
         format: OutputFormat,
-    ) -> std::result::Result<(), String> {
+    ) -> std::result::Result<(), Failure> {
         let mut tried = 1;
         loop {
-            let (reason, temporary) = match self.attempt(id, hoster, link, target, format).await {
+            let failure = match self.attempt(id, hoster, link, target, format).await {
                 Ok(()) => return Ok(()),
                 Err(failure) => failure,
             };
             // The failed try may have got halfway; the next one starts from nothing.
             self.report(id, Progress::default());
-            if !temporary {
-                return Err(reason);
+            if !failure.temporary {
+                return Err(failure);
             }
+            let reason = &failure.reason;
             if tried == TRIES {
-                return Err(format!("{reason} (tried {TRIES} times)"));
+                return Err(Failure {
+                    reason: format!("{reason} (tried {TRIES} times)"),
+                    ..failure
+                });
             }
             tracing::warn!(
                 "download {id}: try {tried} of {TRIES} on {} failed, trying again: {reason}",
@@ -902,15 +930,21 @@ impl Core {
         link: &HosterLink,
         target: &Path,
         format: OutputFormat,
-    ) -> std::result::Result<(), (String, bool)> {
-        let stream = hoster.resolve(&link.url).await;
-        let stream = stream.map_err(|err| (err.to_string(), err.is_temporary()))?;
+    ) -> std::result::Result<(), Failure> {
+        let stream = hoster.resolve(&link.url).await.map_err(|err| Failure {
+            reason: err.to_string(),
+            temporary: err.is_temporary(),
+            fresh_link: err.needs_fresh_link(),
+        })?;
         let mut report = |progress: Progress| self.report(id, progress);
         let done = self
             .downloader
             .download(&stream, target, format, &mut report);
-        done.await
-            .map_err(|err| (err.to_string(), err.is_stream_failure()))
+        done.await.map_err(|err| Failure {
+            reason: err.to_string(),
+            temporary: err.is_stream_failure(),
+            fresh_link: false,
+        })
     }
 
     fn report(&self, id: i64, progress: Progress) {
@@ -922,6 +956,16 @@ impl Core {
             bytes: progress.bytes,
         });
     }
+}
+
+/// Why a link did not lead to a download.
+struct Failure {
+    reason: String,
+    /// Asking again with the same link may work.
+    temporary: bool,
+    /// The site's link itself is the trouble (its captcha check, or expired); a fresh one
+    /// from the episode page may work.
+    fresh_link: bool,
 }
 
 /// Single `(season, episode)` pairs.

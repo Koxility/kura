@@ -180,9 +180,20 @@ impl Hoster for FakeHoster {
         if url.contains("gone") {
             return Err(HosterError::NoStream("fake"));
         }
-        // The site's captcha check instead of the hoster.
-        if url.contains("gate") {
+        // The site's check the first time only, as before a fresh link from the episode page.
+        if url.contains("gate-once") {
+            static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+            let mut seen = SEEN.lock().unwrap();
+            if !seen.iter().any(|seen| seen == url) {
+                seen.push(url.to_owned());
+                return Err(HosterError::SiteGate);
+            }
+        } else if url.contains("gate") {
+            // The site's captcha check instead of the hoster.
             return Err(HosterError::SiteGate);
+        }
+        if url.contains("expired") {
+            return Err(HosterError::Expired);
         }
         let mut url = url.to_owned();
         if url.contains("flaky") {
@@ -460,6 +471,34 @@ async fn a_site_asking_for_a_captcha_says_so() {
     let jobs = states(&s.core, &[JobState::Failed]).await;
     // One plain sentence, not one per hoster and language.
     assert_eq!(jobs[0].error.as_deref(), Some(kura_hosters::SITE_GATE));
+}
+
+#[tokio::test]
+async fn links_that_meet_the_check_are_read_again_once() {
+    let s = setup(
+        vec![link(
+            Language::GermanDub,
+            "voe",
+            "https://site/r?gate-once-fresh-links",
+        )],
+        1,
+    );
+    s.queue(first(), Choices::default()).await.unwrap();
+    // The first round met the check; the second, with the links read again, got through.
+    states(&s.core, &[JobState::Done]).await;
+    assert_eq!(s.downloads.lock().unwrap().len(), 1);
+
+    // Links that stay expired fail after the second round, each reason said once.
+    let s = setup(
+        vec![link(Language::GermanDub, "voe", "https://site/r?expired")],
+        1,
+    );
+    s.queue(first(), Choices::default()).await.unwrap();
+    let jobs = states(&s.core, &[JobState::Failed]).await;
+    assert_eq!(
+        jobs[0].error.as_deref(),
+        Some("voe, german_dub: the link expired (410 Gone)")
+    );
 }
 
 impl Setup {
