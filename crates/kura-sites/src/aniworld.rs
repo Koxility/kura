@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use chrono::{Datelike, Days, NaiveDate};
 use kura_domain::{
     CalendarDay, CalendarEntry, Episode, EpisodeId, Genre, HosterLink, Language, NewEpisode,
-    Series, SeriesSummary, SiteId,
+    Series, SeriesSummary, SiteId, SiteLogin,
 };
 use scraper::{ElementRef, Html};
 use serde::Deserialize;
@@ -37,6 +37,10 @@ pub struct AniWorld {
     /// The check the episode pages last asked for before their hoster links, so the log
     /// says when it changes and not on every episode.
     gate: Mutex<Option<String>>,
+    /// The account to log in with. A logged-in user gets no captcha before hoster links.
+    login: Mutex<Option<SiteLogin>>,
+    /// Held while logging in, so downloads that all find the session gone log in once.
+    logging_in: tokio::sync::Mutex<()>,
 }
 
 impl AniWorld {
@@ -45,7 +49,25 @@ impl AniWorld {
             http,
             home: Mutex::default(),
             gate: Mutex::default(),
+            login: Mutex::default(),
+            logging_in: tokio::sync::Mutex::default(),
         }
+    }
+
+    fn login(&self) -> Option<SiteLogin> {
+        self.login
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Logs Kura's session in, unless another download did while this one waited.
+    async fn log_in(&self) -> Result<()> {
+        let login = self
+            .login()
+            .ok_or(SiteError::Login("no AniWorld login is set"))?;
+        let _one = self.logging_in.lock().await;
+        log_in(&self.http, &login).await
     }
 
     /// The home page, from memory while it is fresh.
@@ -166,7 +188,13 @@ impl Site for AniWorld {
 
     async fn links(&self, episode: &EpisodeId) -> Result<Vec<HosterLink>> {
         let season = season_url(check_slug(&episode.slug)?, episode.season);
-        let html = get(&self.http, &format!("{season}/episode-{}", episode.number)).await?;
+        let page = format!("{season}/episode-{}", episode.number);
+        let mut html = get(&self.http, &page).await?;
+        // A session runs out after a while; with a login set, Kura logs in again.
+        if self.login().is_some() && is_logged_in(&html) == Some(false) {
+            self.log_in().await?;
+            html = get(&self.http, &page).await?;
+        }
         let tier = gate_tier(&html);
         let mut last = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         if *last != tier {
@@ -179,6 +207,74 @@ impl Site for AniWorld {
             last.clone_from(&tier);
         }
         Ok(parse_links(&html))
+    }
+
+    fn set_login(&self, login: Option<SiteLogin>) {
+        let login = login.filter(SiteLogin::enabled);
+        *self.login.lock().unwrap_or_else(PoisonError::into_inner) = login;
+    }
+
+    /// On a client of its own, so the session downloads use stays as it is.
+    async fn check_login(&self, login: &SiteLogin) -> Result<()> {
+        log_in(&crate::http_client()?, login).await
+    }
+}
+
+/// AniWorld's login form: its CSRF token, then the email and password. The client keeps the
+/// session cookie the site answers with. The form asks for no captcha.
+async fn log_in(http: &reqwest::Client, login: &SiteLogin) -> Result<()> {
+    let page = get(http, &format!("{BASE}/login")).await?;
+    // Logged in already: the site sends a logged-in user on from its login page.
+    if is_logged_in(&page) == Some(true) {
+        return Ok(());
+    }
+    let token = csrf_token(&page).ok_or(SiteError::Layout("login form"))?;
+    let answer = http
+        .post(format!("{BASE}/login"))
+        .header(reqwest::header::REFERER, format!("{BASE}/login"))
+        .form(&[
+            ("_token", token.as_str()),
+            ("email", login.email.trim()),
+            ("password", login.password.as_str()),
+        ])
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    match is_logged_in(&answer) {
+        Some(true) => {
+            tracing::info!("logged in to AniWorld");
+            Ok(())
+        }
+        _ => Err(SiteError::Login(
+            "AniWorld refused the login; check the email and password",
+        )),
+    }
+}
+
+/// The CSRF token of the login form.
+fn csrf_token(html: &str) -> Option<String> {
+    let doc = Html::parse_document(html);
+    let token = first_attr(
+        doc.root_element(),
+        r#"form[action$="/login"] input[name="_token"]"#,
+        "value",
+    )?;
+    (!token.is_empty()).then(|| token.to_owned())
+}
+
+/// Whether a page was served to a logged-in user: such pages lead to `/logout`, others to
+/// `/login` only. `None` when the page tells neither.
+fn is_logged_in(html: &str) -> Option<bool> {
+    if html.contains("/logout") {
+        Some(true)
+    } else if html.contains(r#"href="/login""#)
+        || html.contains(r#"href="https://aniworld.to/login""#)
+    {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -807,6 +903,84 @@ mod tests {
         let open = r#"<div id="episode-redirect-gate-root" data-redirect-gate-tier="none"></div>"#;
         assert_eq!(gate_tier(open), None);
         assert_eq!(gate_tier("<html></html>"), None);
+    }
+
+    #[test]
+    fn login_form_gives_its_token_and_pages_tell_who_is_logged_in() {
+        let form = include_str!("../fixtures/aniworld_login.html");
+        assert_eq!(csrf_token(form).as_deref(), Some("csrf-token-abc123"));
+        assert_eq!(csrf_token("<html></html>"), None);
+        assert_eq!(is_logged_in(form), Some(false));
+        let logged_in = include_str!("../fixtures/aniworld_logged_in.html");
+        assert_eq!(is_logged_in(logged_in), Some(true));
+        // An episode page cut down to its player tells neither.
+        assert_eq!(
+            is_logged_in(include_str!("../fixtures/aniworld_episode.html")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_login_without_an_email_is_no_login() {
+        let site = AniWorld::new(crate::http_client().unwrap());
+        site.set_login(Some(SiteLogin::default()));
+        assert!(site.login().is_none());
+        let login = SiteLogin {
+            email: "me@example.org".into(),
+            password: "secret".into(),
+        };
+        site.set_login(Some(login.clone()));
+        assert_eq!(site.login(), Some(login));
+        site.set_login(None);
+        assert!(site.login().is_none());
+    }
+
+    /// Logs in with a real account and fetches a hoster link through the site:
+    /// `KURA_TEST_ANIWORLD_EMAIL=… KURA_TEST_ANIWORLD_PASSWORD=… cargo test -p kura-sites
+    /// aniworld_login -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn aniworld_login_lets_hoster_links_through() {
+        let (Ok(email), Ok(password)) = (
+            std::env::var("KURA_TEST_ANIWORLD_EMAIL"),
+            std::env::var("KURA_TEST_ANIWORLD_PASSWORD"),
+        ) else {
+            panic!("set KURA_TEST_ANIWORLD_EMAIL and KURA_TEST_ANIWORLD_PASSWORD");
+        };
+        let http = crate::http_client().unwrap();
+        let site = AniWorld::new(http.clone());
+        let login = SiteLogin { email, password };
+        site.check_login(&login).await.unwrap();
+        site.set_login(Some(login));
+        let episode = EpisodeId {
+            site: SiteId::AniWorld,
+            slug: "one-piece".into(),
+            season: 1,
+            number: 1,
+        };
+        let links = site.links(&episode).await.unwrap();
+        assert!(!links.is_empty());
+        let page = get(&http, &season_url("one-piece", 1)).await.unwrap();
+        assert_eq!(
+            is_logged_in(&page),
+            Some(true),
+            "not logged in after links()"
+        );
+        assert_eq!(
+            *site.gate.lock().unwrap(),
+            None,
+            "AniWorld still asks for its check"
+        );
+        // The hoster link now leads past the site.
+        let voe = links.iter().find(|link| link.hoster == "voe").unwrap();
+        let answer = http.get(&voe.url).send().await.unwrap();
+        let landed = answer.url().clone();
+        let body = answer.text().await.unwrap();
+        assert!(
+            !body.contains("frameBridge"),
+            "the link still hands off to the captcha"
+        );
+        println!("{} -> {landed}", voe.url);
     }
 
     #[test]

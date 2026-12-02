@@ -1607,6 +1607,59 @@ async fn without_jellyfin_nothing_is_asked_and_bad_settings_are_refused() {
 }
 
 #[tokio::test]
+async fn the_aniworld_password_stays_with_its_account() {
+    let s = setup(Vec::new(), 1);
+    let mut settings = s.core.settings().unwrap();
+    let account = |email: &str, password: &str| kura_domain::SiteLogin {
+        email: email.to_owned(),
+        password: password.to_owned(),
+    };
+    // An account needs its password, and an email that is one.
+    settings.aniworld = account("me@example.org", "");
+    assert!(matches!(
+        s.core.save_settings(&settings),
+        Err(CoreError::Invalid(_))
+    ));
+    settings.aniworld = account("not an email", "secret");
+    assert!(matches!(
+        s.core.save_settings(&settings),
+        Err(CoreError::Invalid(_))
+    ));
+    settings.aniworld = account("me@example.org", "secret");
+    s.core.save_settings(&settings).unwrap();
+
+    // Sent back empty, as the browser does: kept for the same account …
+    settings.aniworld = account("ME@example.org", "");
+    let saved = s.core.save_settings(&settings).unwrap();
+    assert_eq!(saved.aniworld.password, "secret");
+    // … but never tried with another one.
+    settings.aniworld = account("other@example.org", "");
+    assert!(matches!(
+        s.core.save_settings(&settings),
+        Err(CoreError::Invalid(_))
+    ));
+
+    // The login test takes the stored password too. The fake site has no login.
+    let tested = s
+        .core
+        .test_aniworld_login(&account("me@example.org", ""))
+        .await;
+    assert!(
+        matches!(tested, Err(CoreError::Site(SiteError::Login(_)))),
+        "{tested:?}"
+    );
+    let tested = s
+        .core
+        .test_aniworld_login(&account("other@example.org", ""))
+        .await;
+    assert!(matches!(tested, Err(CoreError::Invalid(_))), "{tested:?}");
+
+    // Without an email there is no login.
+    settings.aniworld = kura_domain::SiteLogin::default();
+    s.core.save_settings(&settings).unwrap();
+}
+
+#[tokio::test]
 async fn songs_are_kept_in_the_data_folder() {
     let s = setup(Vec::new(), 1);
     // Without a data folder there are none and none can be added.

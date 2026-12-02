@@ -33,7 +33,8 @@ pub enum HosterError {
 
 /// What a download that hit a site's captcha check says.
 pub const SITE_GATE: &str = "the site asks for a browser check (Cloudflare Turnstile) before \
-     it sends on to the hoster; Kura cannot pass it";
+     it sends on to the hoster, which it does not ask of a logged-in user; set up the AniWorld \
+     login under Settings → AniWorld";
 
 impl HosterError {
     /// Whether asking again may work. Hosters also answer 404 for a moment for videos that

@@ -18,6 +18,7 @@ import {
   type MailSettings,
   type Settings,
   type Site,
+  type SiteLogin,
   settingsQuery,
   siteNames,
   sites,
@@ -44,6 +45,7 @@ const sections: Section[] = [
   { id: "sites", title: "Sites", admin: true },
   { id: "auto-sync", title: "Auto-Sync", admin: true },
   { id: "jellyfin", title: "Jellyfin", admin: true },
+  { id: "aniworld", title: "AniWorld", admin: true },
   { id: "account", title: "Account" },
   { id: "theme", title: "Theme" },
   {
@@ -188,6 +190,7 @@ function SettingsForm({
         {section === "sites" && <Sites draft={draft} change={change} />}
         {section === "auto-sync" && <AutoSync draft={draft} change={change} />}
         {section === "jellyfin" && <Jellyfin draft={draft} change={change} />}
+        {section === "aniworld" && <AniWorld draft={draft} change={change} />}
         {section === "configuration" && (
           <Configuration settings={initial} onImport={(imported) => save.mutate(imported)} />
         )}
@@ -581,6 +584,67 @@ function Jellyfin({ draft, change }: SectionProps) {
         </button>
         <span className={ui.muted} role="status">
           {test.isPending ? "Asking…" : test.isSuccess && `Connected to ${test.data.server}.`}
+        </span>
+      </div>
+      {test.isError && (
+        <p className={ui.error} role="alert">
+          {test.error.message}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The AniWorld account: AniWorld asks a logged-in user no captcha before its hoster links. */
+function AniWorld({ draft, change }: SectionProps) {
+  // A configuration file from before 1.5.5 has none.
+  const login: SiteLogin = draft.aniworld ?? { email: "", password: "" };
+  const set = (part: Partial<SiteLogin>) => change({ aniworld: { ...login, ...part } });
+  const test = useMutation({
+    mutationFn: () => api<{ logged_in: boolean }>("/admin/aniworld/test", "POST", login),
+  });
+
+  return (
+    <>
+      <p className={styles.hint}>
+        AniWorld asks for a browser check (Cloudflare Turnstile) before it sends on to a hoster,
+        but not when you are logged in. Kura logs in with your AniWorld account and logs in again
+        when the session ends. Leave the email empty to switch this off. The password is kept on
+        this server and never shown again.
+      </p>
+      <label className={ui.field}>
+        Email
+        <input
+          className={ui.input}
+          type="email"
+          autoComplete="off"
+          value={login.email}
+          onChange={(event) => set({ email: event.target.value })}
+          placeholder="The email of your aniworld.to account"
+        />
+      </label>
+      <label className={ui.field}>
+        Password
+        <input
+          className={ui.input}
+          type="password"
+          autoComplete="new-password"
+          value={login.password}
+          onChange={(event) => set({ password: event.target.value })}
+          placeholder={login.password_set ? "Saved; leave empty to keep it" : "Its password"}
+        />
+      </label>
+      <div className={`${ui.actions} ${styles.left}`}>
+        <button
+          type="button"
+          className={ui.button}
+          disabled={test.isPending || !login.email.trim()}
+          onClick={() => test.mutate()}
+        >
+          Test login
+        </button>
+        <span className={ui.muted} role="status">
+          {test.isPending ? "Logging in…" : test.isSuccess && "AniWorld took the login."}
         </span>
       </div>
       {test.isError && (

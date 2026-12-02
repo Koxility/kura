@@ -13,6 +13,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use kura_domain::{
     CalendarDay, Episode, EpisodeId, Genre, HosterLink, NewEpisode, Series, SeriesSummary, SiteId,
+    SiteLogin,
 };
 use scraper::{ElementRef, Selector};
 
@@ -30,6 +31,9 @@ pub enum SiteError {
     /// The site has no page at this address (404), e.g. for a series it moved.
     #[error("the site has no page at {0}")]
     NotFound(String),
+    /// Logging in to the site did not work; the text says why.
+    #[error("{0}")]
+    Login(&'static str),
 }
 
 pub type Result<T> = std::result::Result<T, SiteError>;
@@ -83,6 +87,15 @@ pub trait Site: Send + Sync {
     /// candidates, likeliest first, for the caller to confirm. By default the site's search.
     async fn moved(&self, title: &str) -> Result<Vec<SeriesSummary>> {
         self.search(title).await
+    }
+
+    /// The account to log in with when the site asks for one; `None` logs in no more.
+    fn set_login(&self, _login: Option<SiteLogin>) {}
+
+    /// Logs in with `login` on its own, without touching the session Kura uses, and says
+    /// whether the site took it.
+    async fn check_login(&self, _login: &SiteLogin) -> Result<()> {
+        Err(SiteError::Login("this site has no login"))
     }
 }
 
