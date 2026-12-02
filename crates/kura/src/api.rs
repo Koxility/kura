@@ -116,7 +116,10 @@ fn router(core: Arc<Core>) -> Router {
         .route("/library/{root}", get(browse))
         .route("/admin/ip", get(public_ip))
         .route("/admin/jellyfin/test", post(test_jellyfin))
-        .route("/admin/aniworld/test", post(test_aniworld_login))
+        .route(
+            "/admin/aniworld/token",
+            put(set_aniworld_token).delete(remove_aniworld_token),
+        )
         .route("/admin/mail", get(mail_settings).put(save_mail))
         .route("/admin/mail/test", post(test_mail))
         .route("/users", get(users).post(create_user))
@@ -1279,8 +1282,7 @@ fn settings_view(settings: &Settings) -> ApiResult<Value> {
         .map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()))?;
     view["jellyfin"]["api_key"] = json!("");
     view["jellyfin"]["api_key_set"] = json!(!settings.jellyfin.api_key.trim().is_empty());
-    view["aniworld"]["password"] = json!("");
-    view["aniworld"]["password_set"] = json!(!settings.aniworld.password.is_empty());
+    view["aniworld"] = json!({ "token_set": settings.aniworld.enabled() });
     view["naming_template_default"] = json!(kura_core::default_template());
     Ok(view)
 }
@@ -1375,16 +1377,26 @@ async fn test_jellyfin(
     ))
 }
 
-/// Logs in to AniWorld with these details on the side. An empty password means the stored
-/// one, for the same account. Needs a login with the password: a key that got out could
-/// otherwise try accounts on AniWorld through Kura.
-async fn test_aniworld_login(
+/// The `remember_token` cookie of the admin's own AniWorld account.
+#[derive(Deserialize)]
+struct AniWorldToken {
+    token: String,
+}
+
+/// Saves the AniWorld login once AniWorld took it. Needs a login with the password, like the
+/// settings: a key that got out could otherwise point Kura at another account.
+async fn set_aniworld_token(
     State(core): App,
     _: BrowserAdmin,
-    Json(login): Json<kura_domain::SiteLogin>,
+    Json(body): Json<AniWorldToken>,
 ) -> ApiResult<Json<Value>> {
-    core.test_aniworld_login(&login).await?;
-    Ok(Json(json!({ "logged_in": true })))
+    core.set_aniworld_token(Some(&body.token)).await?;
+    Ok(Json(json!({ "saved": true })))
+}
+
+async fn remove_aniworld_token(State(core): App, _: BrowserAdmin) -> ApiResult<Json<Value>> {
+    core.set_aniworld_token(None).await?;
+    Ok(Json(json!({ "removed": true })))
 }
 
 // Web app

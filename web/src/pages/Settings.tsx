@@ -18,7 +18,6 @@ import {
   type MailSettings,
   type Settings,
   type Site,
-  type SiteLogin,
   settingsQuery,
   siteNames,
   sites,
@@ -190,11 +189,12 @@ function SettingsForm({
         {section === "sites" && <Sites draft={draft} change={change} />}
         {section === "auto-sync" && <AutoSync draft={draft} change={change} />}
         {section === "jellyfin" && <Jellyfin draft={draft} change={change} />}
-        {section === "aniworld" && <AniWorld draft={draft} change={change} />}
+        {section === "aniworld" && <AniWorld />}
         {section === "configuration" && (
           <Configuration settings={initial} onImport={(imported) => save.mutate(imported)} />
         )}
-        {!readOnly && section !== "configuration" && (
+        {/* The AniWorld login is saved on its own. */}
+        {!readOnly && section !== "configuration" && section !== "aniworld" && (
           <div className={`${ui.actions} ${styles.left}`}>
             <button className={ui.primary} disabled={save.isPending}>
               Save
@@ -595,63 +595,102 @@ function Jellyfin({ draft, change }: SectionProps) {
   );
 }
 
-/** The AniWorld account: AniWorld asks a logged-in user no captcha before its hoster links. */
-function AniWorld({ draft, change }: SectionProps) {
-  // A configuration file from before 1.5.5 has none.
-  const login: SiteLogin = draft.aniworld ?? { email: "", password: "" };
-  const set = (part: Partial<SiteLogin>) => change({ aniworld: { ...login, ...part } });
-  const test = useMutation({
-    mutationFn: () => api<{ logged_in: boolean }>("/admin/aniworld/test", "POST", login),
+/**
+ * The AniWorld login: the `remember_token` cookie of the admin's own account. AniWorld asks a
+ * logged-in user no captcha before its hoster links. Saved on its own, not with the rest.
+ */
+function AniWorld() {
+  const client = useQueryClient();
+  const saved = useQuery(settingsQuery).data?.aniworld?.token_set ?? false;
+  const [token, setToken] = useState("");
+  const done = () => client.invalidateQueries({ queryKey: ["settings"] });
+  const save = useMutation({
+    mutationFn: () => api("/admin/aniworld/token", "PUT", { token }),
+    onSuccess: () => {
+      setToken("");
+      return done();
+    },
   });
+  const remove = useMutation({
+    mutationFn: () => api("/admin/aniworld/token", "DELETE"),
+    onSuccess: done,
+  });
+  const busy = save.isPending || remove.isPending;
+  const error = save.error ?? remove.error;
 
   return (
     <>
       <p className={styles.hint}>
         AniWorld asks for a browser check (Cloudflare Turnstile) before it sends on to a hoster,
-        but not when you are logged in. Kura logs in with your AniWorld account and logs in again
-        when the session ends. Leave the email empty to switch this off. The password is kept on
-        this server and never shown again.
+        but not when you are logged in. Kura logs in with the remember-me cookie of your own
+        account; it keeps no password.
       </p>
-      <label className={ui.field}>
-        Email
-        <input
-          className={ui.input}
-          type="email"
-          autoComplete="off"
-          value={login.email}
-          onChange={(event) => set({ email: event.target.value })}
-          placeholder="The email of your aniworld.to account"
-        />
-      </label>
-      <label className={ui.field}>
-        Password
-        <input
-          className={ui.input}
-          type="password"
-          autoComplete="new-password"
-          value={login.password}
-          onChange={(event) => set({ password: event.target.value })}
-          placeholder={login.password_set ? "Saved; leave empty to keep it" : "Its password"}
-        />
-      </label>
-      <div className={`${ui.actions} ${styles.left}`}>
-        <button
-          type="button"
-          className={ui.button}
-          disabled={test.isPending || !login.email.trim()}
-          onClick={() => test.mutate()}
-        >
-          Test login
-        </button>
-        <span className={ui.muted} role="status">
-          {test.isPending ? "Logging in…" : test.isSuccess && "AniWorld took the login."}
-        </span>
+      <ol className={styles.hint}>
+        <li>Log in on aniworld.to in your browser.</li>
+        <li>
+          Open the developer tools (F12) and go to Application → Cookies (Chrome, Edge) or
+          Storage → Cookies (Firefox) → https://aniworld.to.
+        </li>
+        <li>
+          Copy the value of the cookie <span className={ui.mono}>remember_token</span> and paste
+          it here.
+        </li>
+      </ol>
+      <p role="status" className={saved ? ui.ok : ui.muted}>
+        {saved ? "A login is saved." : "No login is saved."}
+      </p>
+      {/* Inside the settings form, so Enter and the button save this field only. */}
+      <div>
+        <label className={ui.field}>
+          remember_token
+          <input
+            className={ui.input}
+            type="password"
+            autoComplete="off"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                if (!busy && token.trim()) save.mutate();
+              }
+            }}
+            placeholder={saved ? "Paste a new one to replace it" : "eyJpdiI6…"}
+          />
+        </label>
+        <div className={`${ui.actions} ${styles.left}`}>
+          <button
+            type="button"
+            className={ui.primary}
+            disabled={busy || !token.trim()}
+            onClick={() => save.mutate()}
+          >
+            {save.isPending ? "Asking AniWorld…" : "Save login"}
+          </button>
+          {saved && (
+            <button
+              type="button"
+              className={ui.ghost}
+              disabled={busy}
+              onClick={() => remove.mutate()}
+            >
+              Remove login
+            </button>
+          )}
+          <span className={ui.muted} role="status">
+            {save.isSuccess && "AniWorld took it."}
+          </span>
+        </div>
       </div>
-      {test.isError && (
+      {error && (
         <p className={ui.error} role="alert">
-          {test.error.message}
+          {error.message}
         </p>
       )}
+      <p className={styles.hint}>
+        The token stays valid until you log out on aniworld.to everywhere or change your
+        password; then copy it again.
+      </p>
     </>
   );
 }

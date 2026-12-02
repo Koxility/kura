@@ -293,6 +293,10 @@ impl Core {
         if let Ok(settings) = core.store.settings() {
             core.apply_logins(&settings);
         }
+        // Settings saved by 1.5.5 held an AniWorld email and password; Kura keeps neither.
+        if let Err(err) = core.store.forget_aniworld_password() {
+            tracing::warn!("could not remove the AniWorld password of 1.5.5: {err}");
+        }
         core
     }
 
@@ -470,13 +474,14 @@ impl Core {
         })
     }
 
-    /// Saves the settings and returns them as saved. An empty Jellyfin key or AniWorld
-    /// password keeps the stored one, so the browser never needs to know it (see
-    /// [`Core::keep_jellyfin_key`] and [`Core::keep_aniworld_password`]).
+    /// Saves the settings and returns them as saved. An empty Jellyfin key keeps the stored
+    /// one, so the browser never needs to know it (see [`Core::keep_jellyfin_key`]). The
+    /// AniWorld login is not among them: it changes only through
+    /// [`Core::set_aniworld_token`].
     pub fn save_settings(&self, settings: &Settings) -> Result<Settings> {
         let mut settings = settings.clone();
         self.keep_jellyfin_key(&mut settings.jellyfin)?;
-        self.keep_aniworld_password(&mut settings.aniworld)?;
+        settings.aniworld = self.store.settings()?.aniworld;
         let settings = &settings;
         check_settings(settings)?;
         // A typo in a path shows now, not at the first download.
@@ -504,29 +509,44 @@ impl Core {
         }
     }
 
-    /// The browser never gets the stored AniWorld password, so it sends an empty one to mean
-    /// "keep it". That only holds for the same account: otherwise the stored password would be
-    /// tried with whatever email is entered.
-    fn keep_aniworld_password(&self, login: &mut SiteLogin) -> Result<()> {
-        if !login.password.is_empty() || !login.enabled() {
-            return Ok(());
-        }
-        let stored = self.store.settings()?.aniworld;
-        if stored.enabled() && stored.email.trim().eq_ignore_ascii_case(login.email.trim()) {
-            login.password = stored.password;
-        }
+    /// Sets the AniWorld login: the `remember_token` cookie copied from the user's browser,
+    /// cleaned up as people copy it. AniWorld is asked first; a token it does not take is
+    /// not saved. `None` removes the login.
+    pub async fn set_aniworld_token(&self, token: Option<&str>) -> Result<()> {
+        let login = match token {
+            Some(token) => {
+                let token = SiteLogin::normalize(token);
+                if token.is_empty() {
+                    return Err(CoreError::Invalid("paste the value of remember_token"));
+                }
+                if token.chars().any(|c| c.is_whitespace() || c.is_control()) || token.len() > 4096
+                {
+                    return Err(CoreError::Invalid(
+                        "that is not a remember_token; copy only its value",
+                    ));
+                }
+                let login = SiteLogin { token };
+                let site = self.sites.iter().find(|site| site.id() == SiteId::AniWorld);
+                site.ok_or(CoreError::UnknownSite)?
+                    .check_login(&login)
+                    .await?;
+                login
+            }
+            None => SiteLogin::default(),
+        };
+        let mut settings = self.store.settings()?;
+        settings.aniworld = login;
+        self.store.save_settings(&settings)?;
+        self.apply_logins(&settings);
+        tracing::info!(
+            "AniWorld login {}",
+            if settings.aniworld.enabled() {
+                "saved"
+            } else {
+                "removed"
+            }
+        );
         Ok(())
-    }
-
-    /// Logs in to AniWorld with `login` on the side, leaving the downloads' session alone.
-    /// An empty password means the stored one, for the same account.
-    pub async fn test_aniworld_login(&self, login: &SiteLogin) -> Result<()> {
-        let mut login = login.clone();
-        self.keep_aniworld_password(&mut login)?;
-        check_login(&login)?;
-        let site = self.sites.iter().find(|site| site.id() == SiteId::AniWorld);
-        let site = site.ok_or(CoreError::UnknownSite)?;
-        Ok(site.check_login(&login).await?)
     }
 
     /// Adds a title to the ones Auto-Sync leaves alone, or takes it off that list.
@@ -963,22 +983,6 @@ fn default_library(settings: &Settings, site: SiteId) -> Option<&Library> {
     default.or(libraries.first())
 }
 
-/// Refuses an account without a password or with something that is not an email.
-fn check_login(login: &SiteLogin) -> Result<()> {
-    let email = login.email.trim();
-    if email.is_empty() || !email.contains('@') || email.chars().any(char::is_whitespace) {
-        return Err(CoreError::Invalid(
-            "enter the email address of the AniWorld account",
-        ));
-    }
-    if login.password.is_empty() {
-        return Err(CoreError::Invalid(
-            "the AniWorld account needs its password",
-        ));
-    }
-    Ok(())
-}
-
 /// Refuses settings that would leave Kura unable to download or sync.
 fn check_settings(settings: &Settings) -> Result<()> {
     let invalid = |message| Err(CoreError::Invalid(message));
@@ -996,9 +1000,6 @@ fn check_settings(settings: &Settings) -> Result<()> {
     }
     if settings.jellyfin.enabled() {
         jellyfin::check(&settings.jellyfin)?;
-    }
-    if settings.aniworld.enabled() {
-        check_login(&settings.aniworld)?;
     }
 
     let mut names = Vec::new();

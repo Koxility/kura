@@ -198,6 +198,11 @@ async fn settings_and_users_are_for_admins() {
         let denied = server.call(Method::POST, path, &user, Value::Null);
         assert_eq!(denied.await.0, 403, "{path}");
     }
+    let token = json!({ "token": "a-token" });
+    let denied = server.call(Method::PUT, "/admin/aniworld/token", &user, token);
+    assert_eq!(denied.await.0, 403);
+    let denied = server.call(Method::DELETE, "/admin/aniworld/token", &user, Value::Null);
+    assert_eq!(denied.await.0, 403);
     let queue = json!({ "site": "aniworld", "slug": "x", "all": true });
     let denied = server.call(Method::POST, "/queue", &user, queue);
     assert_eq!(denied.await.0, 403);
@@ -1648,10 +1653,14 @@ async fn an_admin_key_cannot_take_over_kura() {
     );
     let (_, settings) = server.get("/settings", &admin).await;
     assert_eq!(with_key(Method::PUT, "/settings", settings).await, 403);
-    // Nor can it try accounts on AniWorld through Kura.
-    let account = json!({ "email": "someone@example.org", "password": "guess" });
+    // Nor can it point Kura at another AniWorld account, or take the login away.
+    let token = json!({ "token": "someone-elses-token" });
     assert_eq!(
-        with_key(Method::POST, "/admin/aniworld/test", account).await,
+        with_key(Method::PUT, "/admin/aniworld/token", token).await,
+        403
+    );
+    assert_eq!(
+        with_key(Method::DELETE, "/admin/aniworld/token", Value::Null).await,
         403
     );
 
@@ -1711,31 +1720,24 @@ async fn the_jellyfin_key_is_kept_but_never_shown() {
     assert!(!shown.to_string().contains("JELLY-KEY-1"), "{shown}");
     assert_eq!(shown["jellyfin"]["api_key"], "");
     assert_eq!(shown["jellyfin"]["api_key_set"], true);
-    assert_eq!(shown["aniworld"]["password_set"], false);
+    assert_eq!(shown["aniworld"], json!({ "token_set": false }));
 
-    // The AniWorld password goes in and never comes out; sent back empty, it stays.
-    let mut with_login = shown.clone();
-    with_login["aniworld"] = json!({ "email": "me@example.org", "password": "ANI-PASS-1" });
-    let (code, saved) = server
-        .call(Method::PUT, "/settings", &admin, with_login)
-        .await;
+    // The general settings cannot set the AniWorld login; only its own route can.
+    let mut sneaky = shown.clone();
+    sneaky["aniworld"] = json!({ "token": "SNEAKY-TOKEN" });
+    let (code, saved) = server.call(Method::PUT, "/settings", &admin, sneaky).await;
     assert_eq!(code, 200);
-    assert!(!saved.to_string().contains("ANI-PASS-1"), "{saved}");
-    let (_, shown) = server.get("/settings", &admin).await;
-    assert!(!shown.to_string().contains("ANI-PASS-1"), "{shown}");
-    assert_eq!(
-        (
-            &shown["aniworld"]["password"],
-            &shown["aniworld"]["password_set"]
-        ),
-        (&json!(""), &json!(true))
-    );
-    // Not an account: refused before anything goes to AniWorld.
-    let bad = json!({ "email": "not an email", "password": "x" });
+    assert_eq!(saved["aniworld"], json!({ "token_set": false }));
+    // Not a token: refused before anything goes to AniWorld.
+    let bad = json!({ "token": "two words" });
     let (code, _) = server
-        .call(Method::POST, "/admin/aniworld/test", &admin, bad)
+        .call(Method::PUT, "/admin/aniworld/token", &admin, bad)
         .await;
     assert_eq!(code, 400);
+    let (code, _) = server
+        .call(Method::DELETE, "/admin/aniworld/token", &admin, Value::Null)
+        .await;
+    assert_eq!(code, 200);
 
     // Saving what the browser got back, with the empty key, keeps the key; testing uses it.
     let (code, _) = server

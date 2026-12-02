@@ -106,6 +106,15 @@ impl Site for FakeSite {
         Ok(self.0.clone())
     }
 
+    /// Takes one token only.
+    async fn check_login(&self, login: &kura_domain::SiteLogin) -> kura_sites::Result<()> {
+        if login.token == "good-token" {
+            Ok(())
+        } else {
+            Err(SiteError::Login("the site does not take this token"))
+        }
+    }
+
     async fn feed(&self) -> kura_sites::Result<Vec<NewEpisode>> {
         let feed = self.2.lock().unwrap().clone();
         feed.ok_or(SiteError::Layout("new episodes"))
@@ -1607,56 +1616,38 @@ async fn without_jellyfin_nothing_is_asked_and_bad_settings_are_refused() {
 }
 
 #[tokio::test]
-async fn the_aniworld_password_stays_with_its_account() {
+async fn the_aniworld_token_is_checked_kept_and_removed() {
     let s = setup(Vec::new(), 1);
-    let mut settings = s.core.settings().unwrap();
-    let account = |email: &str, password: &str| kura_domain::SiteLogin {
-        email: email.to_owned(),
-        password: password.to_owned(),
-    };
-    // An account needs its password, and an email that is one.
-    settings.aniworld = account("me@example.org", "");
-    assert!(matches!(
-        s.core.save_settings(&settings),
-        Err(CoreError::Invalid(_))
-    ));
-    settings.aniworld = account("not an email", "secret");
-    assert!(matches!(
-        s.core.save_settings(&settings),
-        Err(CoreError::Invalid(_))
-    ));
-    settings.aniworld = account("me@example.org", "secret");
-    s.core.save_settings(&settings).unwrap();
-
-    // Sent back empty, as the browser does: kept for the same account …
-    settings.aniworld = account("ME@example.org", "");
-    let saved = s.core.save_settings(&settings).unwrap();
-    assert_eq!(saved.aniworld.password, "secret");
-    // … but never tried with another one.
-    settings.aniworld = account("other@example.org", "");
-    assert!(matches!(
-        s.core.save_settings(&settings),
-        Err(CoreError::Invalid(_))
-    ));
-
-    // The login test takes the stored password too. The fake site has no login.
-    let tested = s
-        .core
-        .test_aniworld_login(&account("me@example.org", ""))
-        .await;
+    let token = || s.core.settings().unwrap().aniworld.token;
+    // Nothing to paste, or not a token: refused before the site is asked.
+    for bad in ["", "  ", "two words"] {
+        let refused = s.core.set_aniworld_token(Some(bad)).await;
+        assert!(matches!(refused, Err(CoreError::Invalid(_))), "{bad:?}");
+    }
+    // A token the site does not take is not saved.
+    let refused = s.core.set_aniworld_token(Some("old-token")).await;
     assert!(
-        matches!(tested, Err(CoreError::Site(SiteError::Login(_)))),
-        "{tested:?}"
+        matches!(refused, Err(CoreError::Site(SiteError::Login(_)))),
+        "{refused:?}"
     );
-    let tested = s
-        .core
-        .test_aniworld_login(&account("other@example.org", ""))
-        .await;
-    assert!(matches!(tested, Err(CoreError::Invalid(_))), "{tested:?}");
+    assert_eq!(token(), "");
+    // Pasted as the browser shows the cookie, it is cleaned up.
+    s.core
+        .set_aniworld_token(Some("remember_token=good-token; Path=/"))
+        .await
+        .unwrap();
+    assert_eq!(token(), "good-token");
 
-    // Without an email there is no login.
+    // Saving the other settings, as the browser does without the token, keeps it.
+    let mut settings = s.core.settings().unwrap();
     settings.aniworld = kura_domain::SiteLogin::default();
-    s.core.save_settings(&settings).unwrap();
+    settings.parallel = 2;
+    let saved = s.core.save_settings(&settings).unwrap();
+    assert_eq!(saved.aniworld.token, "good-token");
+    assert_eq!(token(), "good-token");
+
+    s.core.set_aniworld_token(None).await.unwrap();
+    assert_eq!(token(), "");
 }
 
 #[tokio::test]

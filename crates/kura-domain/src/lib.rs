@@ -429,8 +429,8 @@ pub struct Settings {
     pub auto_sync: AutoSync,
     /// Told to scan the series folders that got new episodes once the queue is empty.
     pub jellyfin: Jellyfin,
-    /// The account Kura logs in to AniWorld with: AniWorld asks no captcha before its
-    /// hoster links of a logged-in user.
+    /// The login Kura uses on AniWorld: AniWorld asks no captcha before its hoster links of a
+    /// logged-in user. Never sent to the browser.
     pub aniworld: SiteLogin,
     /// How text stays readable over an ASCII background, for every account.
     pub backdrop: Backdrop,
@@ -463,26 +463,55 @@ impl Jellyfin {
     }
 }
 
-/// An account on a site. Off while `email` is empty.
+/// A login on a site: the site's remember-me cookie (`remember_token`), copied from the
+/// user's own browser. Off while empty. The settings saved by 1.5.5 also had an email and a
+/// password; reading them drops both.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SiteLogin {
-    pub email: String,
-    pub password: String,
+    pub token: String,
 }
 
 impl SiteLogin {
     pub fn enabled(&self) -> bool {
-        !self.email.trim().is_empty()
+        !self.token.is_empty()
+    }
+
+    /// A token as people copy it, cleaned up: line breaks, surrounding quotes, a leading
+    /// `remember_token=` or `remember_token:`, and anything after a `;` go. Percent escapes
+    /// stay; the site wants the value as the browser shows it.
+    pub fn normalize(raw: &str) -> String {
+        let unquote = |value: &str| {
+            let value = value.trim();
+            let quoted = value.len() >= 2
+                && (value.starts_with('"') && value.ends_with('"')
+                    || value.starts_with('\'') && value.ends_with('\''));
+            if quoted {
+                value[1..value.len() - 1].trim()
+            } else {
+                value
+            }
+            .to_owned()
+        };
+        let value = unquote(&raw.replace(['\r', '\n'], ""));
+        let value = ["remember_token=", "remember_token:"]
+            .iter()
+            .find_map(|prefix| {
+                let head = value.get(..prefix.len())?;
+                head.eq_ignore_ascii_case(prefix)
+                    .then(|| value[prefix.len()..].trim_start().to_owned())
+            })
+            .unwrap_or(value);
+        let value = value.split(';').next().unwrap_or_default();
+        unquote(value)
     }
 }
 
-/// Never shows the password, so the settings can be logged.
+/// Never shows the token, so the settings can be logged.
 impl std::fmt::Debug for SiteLogin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SiteLogin")
-            .field("email", &self.email)
-            .field("password", &if self.password.is_empty() { "" } else { "…" })
+            .field("token", &if self.token.is_empty() { "" } else { "…" })
             .finish()
     }
 }
@@ -594,6 +623,34 @@ mod tests {
             Language::GermanSub
         );
         assert!("klingon".parse::<Language>().is_err());
+    }
+
+    #[test]
+    fn tokens_are_cleaned_up_as_people_copy_them() {
+        let token = "eyJpdiI6IkFi%3D%3D";
+        for copied in [
+            token.to_owned(),
+            format!("  {token}\n"),
+            format!("\"{token}\""),
+            format!("remember_token={token}"),
+            format!("Remember_Token: '{token}'"),
+            format!("remember_token={token}; Path=/; Secure"),
+        ] {
+            assert_eq!(SiteLogin::normalize(&copied), token, "{copied:?}");
+        }
+        assert_eq!(SiteLogin::normalize("  \"\" "), "");
+    }
+
+    #[test]
+    fn the_login_of_1_5_5_reads_as_none_and_the_token_never_shows() {
+        let old = r#"{ "aniworld": { "email": "me@example.org", "password": "secret" } }"#;
+        let settings: Settings = serde_json::from_str(old).unwrap();
+        assert!(!settings.aniworld.enabled());
+        assert!(!serde_json::to_string(&settings).unwrap().contains("secret"));
+        let login = SiteLogin {
+            token: "secret-token".into(),
+        };
+        assert!(!format!("{login:?}").contains("secret"));
     }
 
     #[test]
