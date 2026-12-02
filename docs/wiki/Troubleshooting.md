@@ -46,9 +46,9 @@ The site changed its pages. Check for a Kura update; if there is none yet, open 
 
 ## A download from AniWorld says "the site asks for a browser check"
 
-AniWorld asks for a browser check (Cloudflare Turnstile) before it sends on to a hoster, but not when you are logged in. Kura does not get around the check: enter your aniworld.to account under *Settings → AniWorld* (see [[Configuration|Configuration#settings--aniworld]]) and click *Test login*.
+AniWorld asks for a browser check (Cloudflare Turnstile) before it sends on to a hoster, but not when you are logged in. Kura does not get around the check: paste the `remember_token` of your aniworld.to account under *Settings → AniWorld* (see [[Configuration|Configuration#settings--aniworld]]).
 
-If downloads still say so with a login set, check Kura's log (`docker compose logs kura`). `logged in to AniWorld` shows that the login worked, and `AniWorld asks for no check before its hoster links` that the episode pages came without the check. If the log still says `AniWorld asks for a check before its hoster links: …` after logging in, please add those lines to an [issue](https://github.com/Koxility/kura/issues).
+If downloads still say so with a login saved, check Kura's log (`docker compose logs kura`). `AniWorld does not take the remember_token any more` means the token ran out (after logging out everywhere or a new password): copy it again. `AniWorld asks for no check before its hoster links` shows the episode pages came without the check. If the log still says `AniWorld asks for a check before its hoster links: …` with a token AniWorld takes, please add those lines to an [issue](https://github.com/Koxility/kura/issues).
 
 ## A series is gone from AniWorld after its rebuild
 

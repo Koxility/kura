@@ -849,6 +849,19 @@ impl Store {
         })
     }
 
+    /// Takes the AniWorld email and password that 1.5.5 saved out of the stored settings.
+    /// Returns whether there was one.
+    pub fn forget_aniworld_password(&self) -> Result<bool> {
+        let changed = self.conn().execute(
+            "UPDATE settings
+             SET json = json_remove(json, '$.aniworld.email', '$.aniworld.password')
+             WHERE id = 1 AND (json_type(json, '$.aniworld.email') IS NOT NULL
+                 OR json_type(json, '$.aniworld.password') IS NOT NULL)",
+            [],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
         self.conn().execute(
             "INSERT INTO settings (id, json) VALUES (1, ?1)
@@ -1558,6 +1571,33 @@ mod tests {
         );
         assert_eq!(store.claim_next().unwrap().unwrap().episode, episode(2));
         assert!(store.claim_next().unwrap().is_none());
+    }
+
+    #[test]
+    fn the_aniworld_password_of_1_5_5_goes() {
+        let store = Store::open_in_memory().unwrap();
+        // Nothing stored yet: nothing is written.
+        assert!(!store.forget_aniworld_password().unwrap());
+        store
+            .conn()
+            .execute(
+                "INSERT INTO settings (id, json) VALUES (1, ?1)",
+                [r#"{"parallel": 3, "aniworld": {"email": "me@example.org", "password": "secret"}}"#],
+            )
+            .unwrap();
+        assert!(store.forget_aniworld_password().unwrap());
+        let json: String = store
+            .conn()
+            .query_row("SELECT json FROM settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(
+            !json.contains("secret") && !json.contains("me@example.org"),
+            "{json}"
+        );
+        assert_eq!(store.settings().unwrap().parallel, 3);
+        assert!(!store.forget_aniworld_password().unwrap());
     }
 
     #[test]

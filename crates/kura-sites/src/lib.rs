@@ -8,7 +8,10 @@ pub mod guard;
 pub mod relay;
 mod serienstream;
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use kura_domain::{
@@ -116,15 +119,22 @@ fn title_key(title: &str) -> String {
         .join(" ")
 }
 
+/// The cookies of every client from [`http_client`]: a session as a browser keeps it, so the
+/// hoster links of an episode go out with the cookies its page set, and with a site's login.
+static JAR: LazyLock<Arc<reqwest::cookie::Jar>> = LazyLock::new(Arc::default);
+
 /// The HTTP client all sites and hosters share. It only reaches the internet: names that
 /// point into a local network and redirects there are refused, see [`guard`].
 pub fn http_client() -> reqwest::Result<reqwest::Client> {
+    client_with(JAR.clone())
+}
+
+/// A client like [`http_client`] with cookies of its own, e.g. to try a login on the side.
+fn client_with(jar: Arc<reqwest::cookie::Jar>) -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .dns_resolver(guard::resolver())
         .redirect(guard::redirects())
-        // A session as a browser keeps it: the hoster links of an episode go out with the
-        // cookies its page set.
-        .cookie_store(true)
+        .cookie_provider(jar)
         // Both sites answer a browser user agent; others are not guaranteed.
         .user_agent("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")
         .timeout(Duration::from_secs(30))

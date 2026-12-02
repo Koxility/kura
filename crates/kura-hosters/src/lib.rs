@@ -29,6 +29,10 @@ pub enum HosterError {
     /// browser gets past it; asking again does not help.
     #[error("{SITE_GATE}")]
     SiteGate,
+    /// The link answered 410 Gone: AniWorld's links to a hoster expire after a while, and the
+    /// episode page hands out a fresh one.
+    #[error("the link expired (410 Gone)")]
+    Expired,
 }
 
 /// What a download that hit a site's captcha check says.
@@ -40,7 +44,16 @@ impl HosterError {
     /// Whether asking again may work. Hosters also answer 404 for a moment for videos that
     /// are there, so only a page without a stream is final.
     pub fn is_temporary(&self) -> bool {
-        !matches!(self, Self::NoStream(_) | Self::Blocked(_) | Self::SiteGate)
+        !matches!(
+            self,
+            Self::NoStream(_) | Self::Blocked(_) | Self::SiteGate | Self::Expired
+        )
+    }
+
+    /// Whether the site's link itself is the trouble, so a fresh one from the episode page
+    /// may work where asking again with this one does not.
+    pub fn needs_fresh_link(&self) -> bool {
+        matches!(self, Self::SiteGate | Self::Expired)
     }
 }
 
@@ -71,13 +84,21 @@ async fn get(http: &reqwest::Client, url: &str) -> Result<String> {
     }
     let answer = http.get(parsed).send().await?;
     if !answer.status().is_success() {
-        return Err(HosterError::Status(answer.status()));
+        return Err(status_error(answer.status()));
     }
     let html = answer.text().await?;
     if is_site_gate(&html) {
         return Err(HosterError::SiteGate);
     }
     Ok(html)
+}
+
+fn status_error(status: reqwest::StatusCode) -> HosterError {
+    if status == reqwest::StatusCode::GONE {
+        HosterError::Expired
+    } else {
+        HosterError::Status(status)
+    }
 }
 
 /// The page AniWorld's `/r?t=` links answer with: it hands the link back to the episode page,
@@ -156,7 +177,19 @@ mod tests {
         assert!(!is_site_gate(include_str!("../fixtures/voe_player.html")));
         assert!(!is_site_gate(include_str!("../fixtures/vidmoly.html")));
         assert!(!HosterError::SiteGate.is_temporary());
+        assert!(HosterError::SiteGate.needs_fresh_link());
         assert!(HosterError::SiteGate.to_string().contains("browser check"));
+    }
+
+    #[test]
+    fn an_expired_link_wants_a_fresh_one_and_other_answers_do_not() {
+        let expired = status_error(reqwest::StatusCode::GONE);
+        assert!(matches!(expired, HosterError::Expired));
+        assert!(expired.needs_fresh_link() && !expired.is_temporary());
+        let busy = status_error(reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        assert!(matches!(busy, HosterError::Status(_)));
+        assert!(!busy.needs_fresh_link() && busy.is_temporary());
+        assert!(!HosterError::NoStream("x").needs_fresh_link());
     }
 
     /// Talks to a real site and the real hosters: `cargo test -p kura-hosters -- --ignored`.

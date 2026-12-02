@@ -176,12 +176,9 @@ export interface Library {
 }
 
 /** Off while `url` is empty. */
-export interface SiteLogin {
-  email: string;
-  /** Never sent by the server; empty keeps the saved password for the same email. */
-  password: string;
-  /** Whether a password is saved. Only in answers from the server. */
-  password_set?: boolean;
+/** The AniWorld login as the server shows it: only whether a token is saved. */
+export interface AniWorldLogin {
+  token_set: boolean;
 }
 
 export interface Jellyfin {
@@ -221,8 +218,8 @@ export interface Settings {
     removed: (TitleRef & { at: number })[];
   };
   jellyfin: Jellyfin;
-  /** The account Kura logs in to AniWorld with; off while `email` is empty. */
-  aniworld: SiteLogin;
+  /** Whether Kura has an AniWorld login. Changed through `/admin/aniworld/token` only. */
+  aniworld?: AniWorldLogin;
   backdrop: Backdrop;
 }
 

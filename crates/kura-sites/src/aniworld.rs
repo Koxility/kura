@@ -19,6 +19,9 @@ use crate::{
 };
 
 const BASE: &str = "https://aniworld.to";
+
+/// AniWorld's remember-me cookie: alone it logs every request in.
+const TOKEN_COOKIE: &str = "remember_token";
 const SERIES: &str = "/anime/";
 
 /// The home page lists the newest titles; one fetch serves for this long.
@@ -37,10 +40,15 @@ pub struct AniWorld {
     /// The check the episode pages last asked for before their hoster links, so the log
     /// says when it changes and not on every episode.
     gate: Mutex<Option<String>>,
-    /// The account to log in with. A logged-in user gets no captcha before hoster links.
-    login: Mutex<Option<SiteLogin>>,
-    /// Held while logging in, so downloads that all find the session gone log in once.
-    logging_in: tokio::sync::Mutex<()>,
+    /// Whether a login is set, and whether the site was found to ignore it, so the log says
+    /// that once.
+    login: Mutex<Login>,
+}
+
+#[derive(Default)]
+struct Login {
+    set: bool,
+    rejected: bool,
 }
 
 impl AniWorld {
@@ -50,24 +58,11 @@ impl AniWorld {
             home: Mutex::default(),
             gate: Mutex::default(),
             login: Mutex::default(),
-            logging_in: tokio::sync::Mutex::default(),
         }
     }
 
-    fn login(&self) -> Option<SiteLogin> {
-        self.login
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Logs Kura's session in, unless another download did while this one waited.
-    async fn log_in(&self) -> Result<()> {
-        let login = self
-            .login()
-            .ok_or(SiteError::Login("no AniWorld login is set"))?;
-        let _one = self.logging_in.lock().await;
-        log_in(&self.http, &login).await
+    fn login(&self) -> std::sync::MutexGuard<'_, Login> {
+        self.login.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The home page, from memory while it is fresh.
@@ -188,12 +183,17 @@ impl Site for AniWorld {
 
     async fn links(&self, episode: &EpisodeId) -> Result<Vec<HosterLink>> {
         let season = season_url(check_slug(&episode.slug)?, episode.season);
-        let page = format!("{season}/episode-{}", episode.number);
-        let mut html = get(&self.http, &page).await?;
-        // A session runs out after a while; with a login set, Kura logs in again.
-        if self.login().is_some() && is_logged_in(&html) == Some(false) {
-            self.log_in().await?;
-            html = get(&self.http, &page).await?;
+        let html = get(&self.http, &format!("{season}/episode-{}", episode.number)).await?;
+        {
+            let mut login = self.login();
+            let rejected = login.set && is_logged_in(&html) == Some(false);
+            if rejected && !login.rejected {
+                tracing::warn!(
+                    "AniWorld does not take the remember_token any more; copy it again \
+                     (Settings → AniWorld)"
+                );
+            }
+            login.rejected = rejected;
         }
         let tier = gate_tier(&html);
         let mut last = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
@@ -209,59 +209,45 @@ impl Site for AniWorld {
         Ok(parse_links(&html))
     }
 
+    /// The token goes into the cookies every client shares, so the site's pages and its
+    /// hoster links come as to the logged-in user. `None` takes it out again.
     fn set_login(&self, login: Option<SiteLogin>) {
         let login = login.filter(SiteLogin::enabled);
-        *self.login.lock().unwrap_or_else(PoisonError::into_inner) = login;
+        put_token(crate::JAR.as_ref(), login.as_ref());
+        *self.login() = Login {
+            set: login.is_some(),
+            rejected: false,
+        };
     }
 
-    /// On a client of its own, so the session downloads use stays as it is.
+    /// With cookies of its own, holding only this token: the home page of a logged-in user
+    /// leads to `/logout`.
     async fn check_login(&self, login: &SiteLogin) -> Result<()> {
-        log_in(&crate::http_client()?, login).await
-    }
-}
-
-/// AniWorld's login form: its CSRF token, then the email and password. The client keeps the
-/// session cookie the site answers with. The form asks for no captcha.
-async fn log_in(http: &reqwest::Client, login: &SiteLogin) -> Result<()> {
-    let page = get(http, &format!("{BASE}/login")).await?;
-    // Logged in already: the site sends a logged-in user on from its login page.
-    if is_logged_in(&page) == Some(true) {
-        return Ok(());
-    }
-    let token = csrf_token(&page).ok_or(SiteError::Layout("login form"))?;
-    let answer = http
-        .post(format!("{BASE}/login"))
-        .header(reqwest::header::REFERER, format!("{BASE}/login"))
-        .form(&[
-            ("_token", token.as_str()),
-            ("email", login.email.trim()),
-            ("password", login.password.as_str()),
-        ])
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?;
-    match is_logged_in(&answer) {
-        Some(true) => {
-            tracing::info!("logged in to AniWorld");
-            Ok(())
+        let jar = Arc::new(reqwest::cookie::Jar::default());
+        put_token(&jar, Some(login));
+        let http = crate::client_with(jar)?;
+        match is_logged_in(&get(&http, &format!("{BASE}/")).await?) {
+            Some(true) => Ok(()),
+            Some(false) => Err(SiteError::Login(
+                "AniWorld does not take this token; log in on aniworld.to and copy \
+                 remember_token again",
+            )),
+            None => Err(SiteError::Layout("login state")),
         }
-        _ => Err(SiteError::Login(
-            "AniWorld refused the login; check the email and password",
-        )),
     }
 }
 
-/// The CSRF token of the login form.
-fn csrf_token(html: &str) -> Option<String> {
-    let doc = Html::parse_document(html);
-    let token = first_attr(
-        doc.root_element(),
-        r#"form[action$="/login"] input[name="_token"]"#,
-        "value",
-    )?;
-    (!token.is_empty()).then(|| token.to_owned())
+/// Puts AniWorld's remember-me cookie into `jar`, or an expired one that takes it out.
+fn put_token(jar: &reqwest::cookie::Jar, login: Option<&SiteLogin>) {
+    let url = reqwest::Url::parse(BASE).expect("the base address is valid");
+    let cookie = match login {
+        Some(login) => format!(
+            "{TOKEN_COOKIE}={}; Domain=aniworld.to; Path=/; Secure; HttpOnly",
+            login.token
+        ),
+        None => format!("{TOKEN_COOKIE}=; Domain=aniworld.to; Path=/; Max-Age=0"),
+    };
+    jar.add_cookie_str(&cookie, &url);
 }
 
 /// Whether a page was served to a logged-in user: such pages lead to `/logout`, others to
@@ -906,11 +892,9 @@ mod tests {
     }
 
     #[test]
-    fn login_form_gives_its_token_and_pages_tell_who_is_logged_in() {
-        let form = include_str!("../fixtures/aniworld_login.html");
-        assert_eq!(csrf_token(form).as_deref(), Some("csrf-token-abc123"));
-        assert_eq!(csrf_token("<html></html>"), None);
-        assert_eq!(is_logged_in(form), Some(false));
+    fn pages_tell_who_is_logged_in() {
+        let login_page = include_str!("../fixtures/aniworld_login.html");
+        assert_eq!(is_logged_in(login_page), Some(false));
         let logged_in = include_str!("../fixtures/aniworld_logged_in.html");
         assert_eq!(is_logged_in(logged_in), Some(true));
         // An episode page cut down to its player tells neither.
@@ -921,35 +905,56 @@ mod tests {
     }
 
     #[test]
-    fn a_login_without_an_email_is_no_login() {
-        let site = AniWorld::new(crate::http_client().unwrap());
-        site.set_login(Some(SiteLogin::default()));
-        assert!(site.login().is_none());
-        let login = SiteLogin {
-            email: "me@example.org".into(),
-            password: "secret".into(),
+    fn the_token_goes_to_aniworld_only_and_comes_out_again() {
+        use reqwest::cookie::CookieStore;
+        let jar = reqwest::cookie::Jar::default();
+        let at = |url: &str| {
+            jar.cookies(&reqwest::Url::parse(url).unwrap())
+                .map(|value| value.to_str().unwrap().to_owned())
+                .unwrap_or_default()
         };
-        site.set_login(Some(login.clone()));
-        assert_eq!(site.login(), Some(login));
-        site.set_login(None);
-        assert!(site.login().is_none());
+        let login = SiteLogin {
+            token: "eyJpdiI6IkFi%3D%3D".into(),
+        };
+        put_token(&jar, Some(&login));
+        assert_eq!(
+            at("https://aniworld.to/r?t=abc"),
+            "remember_token=eyJpdiI6IkFi%3D%3D"
+        );
+        assert_eq!(at("https://voe.sx/e/abc"), "");
+        assert_eq!(at("http://aniworld.to/"), "", "only over HTTPS");
+        put_token(&jar, None);
+        assert_eq!(at("https://aniworld.to/"), "");
     }
 
-    /// Logs in with a real account and fetches a hoster link through the site:
-    /// `KURA_TEST_ANIWORLD_EMAIL=… KURA_TEST_ANIWORLD_PASSWORD=… cargo test -p kura-sites
-    /// aniworld_login -- --ignored --nocapture`.
+    #[test]
+    fn an_empty_token_is_no_login() {
+        let site = AniWorld::new(crate::http_client().unwrap());
+        site.set_login(Some(SiteLogin::default()));
+        assert!(!site.login().set);
+        let login = SiteLogin {
+            token: "token".into(),
+        };
+        site.set_login(Some(login));
+        assert!(site.login().set);
+        site.set_login(None);
+        assert!(!site.login().set);
+    }
+
+    /// Checks a real token, then fetches a hoster link through the site with it:
+    /// `KURA_TEST_ANIWORLD_TOKEN=… cargo test -p kura-sites aniworld_token -- --ignored
+    /// --nocapture`.
     #[tokio::test]
     #[ignore]
-    async fn aniworld_login_lets_hoster_links_through() {
-        let (Ok(email), Ok(password)) = (
-            std::env::var("KURA_TEST_ANIWORLD_EMAIL"),
-            std::env::var("KURA_TEST_ANIWORLD_PASSWORD"),
-        ) else {
-            panic!("set KURA_TEST_ANIWORLD_EMAIL and KURA_TEST_ANIWORLD_PASSWORD");
+    async fn aniworld_token_lets_hoster_links_through() {
+        let Ok(token) = std::env::var("KURA_TEST_ANIWORLD_TOKEN") else {
+            panic!("set KURA_TEST_ANIWORLD_TOKEN to the remember_token of an account");
         };
         let http = crate::http_client().unwrap();
         let site = AniWorld::new(http.clone());
-        let login = SiteLogin { email, password };
+        let login = SiteLogin {
+            token: SiteLogin::normalize(&token),
+        };
         site.check_login(&login).await.unwrap();
         site.set_login(Some(login));
         let episode = EpisodeId {
@@ -960,12 +965,7 @@ mod tests {
         };
         let links = site.links(&episode).await.unwrap();
         assert!(!links.is_empty());
-        let page = get(&http, &season_url("one-piece", 1)).await.unwrap();
-        assert_eq!(
-            is_logged_in(&page),
-            Some(true),
-            "not logged in after links()"
-        );
+        assert!(!site.login().rejected, "AniWorld did not take the token");
         assert_eq!(
             *site.gate.lock().unwrap(),
             None,
