@@ -25,13 +25,21 @@ pub enum HosterError {
     /// The link points into a local network, see `kura_sites::guard`.
     #[error(transparent)]
     Blocked(#[from] kura_sites::guard::Blocked),
+    /// The site answered with its captcha check instead of sending on to the hoster. Only a
+    /// browser gets past it; asking again does not help.
+    #[error("{SITE_GATE}")]
+    SiteGate,
 }
+
+/// What a download that hit a site's captcha check says.
+pub const SITE_GATE: &str = "the site asks for a browser check (Cloudflare Turnstile) before \
+     it sends on to the hoster; Kura cannot pass it";
 
 impl HosterError {
     /// Whether asking again may work. Hosters also answer 404 for a moment for videos that
     /// are there, so only a page without a stream is final.
     pub fn is_temporary(&self) -> bool {
-        !matches!(self, Self::NoStream(_) | Self::Blocked(_))
+        !matches!(self, Self::NoStream(_) | Self::Blocked(_) | Self::SiteGate)
     }
 }
 
@@ -64,7 +72,17 @@ async fn get(http: &reqwest::Client, url: &str) -> Result<String> {
     if !answer.status().is_success() {
         return Err(HosterError::Status(answer.status()));
     }
-    Ok(answer.text().await?)
+    let html = answer.text().await?;
+    if is_site_gate(&html) {
+        return Err(HosterError::SiteGate);
+    }
+    Ok(html)
+}
+
+/// The page AniWorld's `/r?t=` links answer with: it hands the link back to the episode page,
+/// which shows its captcha check, and sends anything else to the home page.
+fn is_site_gate(html: &str) -> bool {
+    html.len() < 8_192 && html.contains("frameBridge") && html.contains("handoff")
 }
 
 #[cfg(test)]
@@ -126,6 +144,20 @@ mod tests {
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
+    #[test]
+    fn the_captcha_check_of_a_site_is_told_apart() {
+        let gate = r#"<script>(function () {
+            var t = "token"; var err = null;
+            if (window.top === window.self) { window.location.replace("https:\/\/aniworld.to"); return; }
+            window.parent.postMessage({ type: 'frameBridge', v: 1, t: t, err: err || null, handoff: true }, "https:\/\/aniworld.to");
+        })();</script>"#;
+        assert!(is_site_gate(gate));
+        assert!(!is_site_gate(include_str!("../fixtures/voe_player.html")));
+        assert!(!is_site_gate(include_str!("../fixtures/vidmoly.html")));
+        assert!(!HosterError::SiteGate.is_temporary());
+        assert!(HosterError::SiteGate.to_string().contains("browser check"));
+    }
+
     /// Talks to a real site and the real hosters: `cargo test -p kura-hosters -- --ignored`.
     #[tokio::test]
     #[ignore]
@@ -144,7 +176,14 @@ mod tests {
                 .iter()
                 .find(|link| link.hoster == hoster.name())
                 .unwrap_or_else(|| panic!("the episode has no {} link", hoster.name()));
-            let stream = hoster.resolve(&link.url).await.unwrap();
+            // While AniWorld asks this connection for its browser check, no link gets through.
+            let stream = match hoster.resolve(&link.url).await {
+                Err(HosterError::SiteGate) => {
+                    println!("{}: the site asks for its browser check", hoster.name());
+                    continue;
+                }
+                answer => answer.unwrap(),
+            };
             let playlist = get(&http, &stream.url).await.unwrap();
             assert!(playlist.starts_with("#EXTM3U"), "{}", hoster.name());
         }
