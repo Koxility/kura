@@ -176,6 +176,14 @@ export interface Library {
 }
 
 /** Off while `url` is empty. */
+export interface SiteLogin {
+  email: string;
+  /** Never sent by the server; empty keeps the saved password for the same email. */
+  password: string;
+  /** Whether a password is saved. Only in answers from the server. */
+  password_set?: boolean;
+}
+
 export interface Jellyfin {
   url: string;
   /** Never sent by the server; empty keeps the saved key for the same address. */
@@ -213,6 +221,8 @@ export interface Settings {
     removed: (TitleRef & { at: number })[];
   };
   jellyfin: Jellyfin;
+  /** The account Kura logs in to AniWorld with; off while `email` is empty. */
+  aniworld: SiteLogin;
   backdrop: Backdrop;
 }
 

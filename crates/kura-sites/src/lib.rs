@@ -13,6 +13,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use kura_domain::{
     CalendarDay, Episode, EpisodeId, Genre, HosterLink, NewEpisode, Series, SeriesSummary, SiteId,
+    SiteLogin,
 };
 use scraper::{ElementRef, Selector};
 
@@ -27,6 +28,12 @@ pub enum SiteError {
     BadSlug(String),
     #[error("the page layout changed: no {0} found")]
     Layout(&'static str),
+    /// The site has no page at this address (404), e.g. for a series it moved.
+    #[error("the site has no page at {0}")]
+    NotFound(String),
+    /// Logging in to the site did not work; the text says why.
+    #[error("{0}")]
+    Login(&'static str),
 }
 
 pub type Result<T> = std::result::Result<T, SiteError>;
@@ -75,6 +82,38 @@ pub trait Site: Send + Sync {
     async fn calendar(&self) -> Result<Vec<CalendarDay>> {
         Ok(Vec::new())
     }
+
+    /// Where a series known by `title` may be now, after the site gave it a new address:
+    /// candidates, likeliest first, for the caller to confirm. By default the site's search.
+    async fn moved(&self, title: &str) -> Result<Vec<SeriesSummary>> {
+        self.search(title).await
+    }
+
+    /// The account to log in with when the site asks for one; `None` logs in no more.
+    fn set_login(&self, _login: Option<SiteLogin>) {}
+
+    /// Logs in with `login` on its own, without touching the session Kura uses, and says
+    /// whether the site took it.
+    async fn check_login(&self, _login: &SiteLogin) -> Result<()> {
+        Err(SiteError::Login("this site has no login"))
+    }
+}
+
+/// Whether two titles name the same series: letters and digits compared, case, punctuation
+/// and spacing aside. "Frieren - Nach dem Ende der Reise" is "Frieren – nach dem Ende der
+/// Reise".
+pub fn same_title(a: &str, b: &str) -> bool {
+    let a = title_key(a);
+    !a.is_empty() && a == title_key(b)
+}
+
+fn title_key(title: &str) -> String {
+    title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The HTTP client all sites and hosters share. It only reaches the internet: names that
@@ -83,6 +122,9 @@ pub fn http_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .dns_resolver(guard::resolver())
         .redirect(guard::redirects())
+        // A session as a browser keeps it: the hoster links of an episode go out with the
+        // cookies its page set.
+        .cookie_store(true)
         // Both sites answer a browser user agent; others are not guaranteed.
         .user_agent("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")
         .timeout(Duration::from_secs(30))
@@ -90,13 +132,11 @@ pub fn http_client() -> reqwest::Result<reqwest::Client> {
 }
 
 async fn get(http: &reqwest::Client, url: &str) -> Result<String> {
-    Ok(http
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?)
+    let answer = http.get(url).send().await?;
+    if answer.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(SiteError::NotFound(url.to_owned()));
+    }
+    Ok(answer.error_for_status()?.text().await?)
 }
 
 /// Slugs end up in request URLs, so anything that could change the path is refused.
@@ -228,6 +268,17 @@ async fn live_check(site: &dyn Site, query: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_compare_by_letters_and_digits() {
+        assert!(same_title(
+            "Frieren - Nach dem Ende der Reise",
+            "frieren – nach dem ende der reise"
+        ));
+        assert!(same_title("Re:Zero", "re zero"));
+        assert!(!same_title("Re:Zero", "Re:Zero 2"));
+        assert!(!same_title("", " - "));
+    }
 
     #[test]
     fn slugs_cannot_leave_their_path() {

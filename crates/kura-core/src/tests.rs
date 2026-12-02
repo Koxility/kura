@@ -49,6 +49,10 @@ impl Site for FakeSite {
     }
 
     async fn series(&self, slug: &str) -> kura_sites::Result<Series> {
+        // A series the site moved away from its old address.
+        if slug.starts_with("old-") {
+            return Err(SiteError::NotFound(format!("/anime/{slug}")));
+        }
         Ok(Series {
             summary: SeriesSummary {
                 downloaded: false,
@@ -95,7 +99,10 @@ impl Site for FakeSite {
             .collect())
     }
 
-    async fn links(&self, _: &EpisodeId) -> kura_sites::Result<Vec<HosterLink>> {
+    async fn links(&self, episode: &EpisodeId) -> kura_sites::Result<Vec<HosterLink>> {
+        if episode.slug.starts_with("old-") {
+            return Err(SiteError::NotFound(format!("/anime/{}", episode.slug)));
+        }
         Ok(self.0.clone())
     }
 
@@ -163,6 +170,10 @@ impl Hoster for FakeHoster {
     async fn resolve(&self, url: &str) -> kura_hosters::Result<Stream> {
         if url.contains("gone") {
             return Err(HosterError::NoStream("fake"));
+        }
+        // The site's captcha check instead of the hoster.
+        if url.contains("gate") {
+            return Err(HosterError::SiteGate);
         }
         let mut url = url.to_owned();
         if url.contains("flaky") {
@@ -424,6 +435,108 @@ async fn a_failed_download_lists_every_attempt_and_can_be_retried() {
     // Clearing takes it off the queue page but keeps the record.
     assert_eq!(s.core.clear_finished().unwrap(), 1);
     assert!(s.core.jobs().unwrap()[0].hidden);
+}
+
+#[tokio::test]
+async fn a_site_asking_for_a_captcha_says_so() {
+    let s = setup(
+        vec![
+            link(Language::GermanDub, "voe", "https://site/r?gate-a"),
+            link(Language::GermanDub, "vidmoly", "https://site/r?gate-b"),
+            link(Language::GermanSub, "voe", "https://site/r?gate-c"),
+        ],
+        1,
+    );
+    s.queue(first(), Choices::default()).await.unwrap();
+    let jobs = states(&s.core, &[JobState::Failed]).await;
+    // One plain sentence, not one per hoster and language.
+    assert_eq!(jobs[0].error.as_deref(), Some(kura_hosters::SITE_GATE));
+}
+
+impl Setup {
+    /// A download of the series under an address the site gave up, as from before it moved.
+    fn queue_old(&self, slug: &str, title: &str, imdb_id: &str) -> i64 {
+        let episode = EpisodeId {
+            site: SiteId::AniWorld,
+            slug: slug.to_owned(),
+            season: 1,
+            number: 1,
+        };
+        let dir = self.path("main").to_string_lossy().into_owned();
+        let new = kura_store::NewJob {
+            episode: &episode,
+            series_title: title,
+            user_id: Some(self.user),
+            language: None,
+            hoster: None,
+            dir: &dir,
+            imdb_id: Some(imdb_id),
+            now: 0,
+            replace_done: false,
+            replaces: &[],
+        };
+        self.core.store.enqueue(&new).unwrap().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_download_follows_its_series_to_the_address_the_site_moved_it_to() {
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/x")], 1);
+    // The IMDb ID of the series' new page is the one the download was queued with.
+    s.queue_old("old-lantern", "Laternenweg", "tt0388629");
+    let jobs = states(&s.core, &[JobState::Done]).await;
+    assert_eq!(jobs[0].episode.slug, "lantern-road");
+}
+
+#[tokio::test]
+async fn auto_sync_follows_a_moved_series_with_its_settings() {
+    let s = setup(Vec::new(), 1);
+    // Cancelled before the worker sees it: the test runs on one thread.
+    let id = s.queue_old("old-lantern", "Lantern - Road", "none");
+    s.core.store.cancel(id).unwrap();
+    let old = TitleRef {
+        site: SiteId::AniWorld,
+        slug: "old-lantern".to_owned(),
+        title: "Lantern - Road".to_owned(),
+    };
+    let mut settings = s.core.settings().unwrap();
+    settings.auto_sync.excluded = vec![old.clone()];
+    s.core.save_settings(&settings).unwrap();
+
+    // Without an IMDb ID, the one candidate of the same title is a sure match.
+    assert!(s.core.follow_moved_titles(&[old]).await);
+    assert_eq!(s.core.jobs().unwrap()[0].episode.slug, "lantern-road");
+    let excluded = &s.core.settings().unwrap().auto_sync.excluded;
+    assert_eq!(excluded[0].slug, "lantern-road");
+    // A series the full list still has is not looked up.
+    let listed = TitleRef {
+        site: SiteId::AniWorld,
+        slug: "lantern-road".to_owned(),
+        title: "Lantern: Road?".to_owned(),
+    };
+    assert!(!s.core.follow_moved_titles(&[listed]).await);
+}
+
+#[tokio::test]
+async fn a_moved_series_without_a_sure_match_stays_where_it_was() {
+    let s = setup(Vec::new(), 1);
+    let id = s.queue_old("old-other", "Another Series", "none");
+    s.core.store.cancel(id).unwrap();
+    let moved = s.core.follow_moved(SiteId::AniWorld, "old-other").await;
+    assert_eq!(moved.unwrap(), None);
+    // Another IMDb ID is not the same series either.
+    let id = s.queue_old("old-imdb", "Lantern: Road?", "tt0000001");
+    s.core.store.cancel(id).unwrap();
+    let moved = s.core.follow_moved(SiteId::AniWorld, "old-imdb").await;
+    assert_eq!(moved.unwrap(), None);
+    let slugs: Vec<_> = s
+        .core
+        .jobs()
+        .unwrap()
+        .into_iter()
+        .map(|job| job.episode.slug)
+        .collect();
+    assert_eq!(slugs, ["old-other", "old-imdb"]);
 }
 
 #[tokio::test]
@@ -1491,6 +1604,59 @@ async fn without_jellyfin_nothing_is_asked_and_bad_settings_are_refused() {
         s.core.test_jellyfin(&unreachable).await,
         Err(CoreError::Jellyfin(_))
     ));
+}
+
+#[tokio::test]
+async fn the_aniworld_password_stays_with_its_account() {
+    let s = setup(Vec::new(), 1);
+    let mut settings = s.core.settings().unwrap();
+    let account = |email: &str, password: &str| kura_domain::SiteLogin {
+        email: email.to_owned(),
+        password: password.to_owned(),
+    };
+    // An account needs its password, and an email that is one.
+    settings.aniworld = account("me@example.org", "");
+    assert!(matches!(
+        s.core.save_settings(&settings),
+        Err(CoreError::Invalid(_))
+    ));
+    settings.aniworld = account("not an email", "secret");
+    assert!(matches!(
+        s.core.save_settings(&settings),
+        Err(CoreError::Invalid(_))
+    ));
+    settings.aniworld = account("me@example.org", "secret");
+    s.core.save_settings(&settings).unwrap();
+
+    // Sent back empty, as the browser does: kept for the same account …
+    settings.aniworld = account("ME@example.org", "");
+    let saved = s.core.save_settings(&settings).unwrap();
+    assert_eq!(saved.aniworld.password, "secret");
+    // … but never tried with another one.
+    settings.aniworld = account("other@example.org", "");
+    assert!(matches!(
+        s.core.save_settings(&settings),
+        Err(CoreError::Invalid(_))
+    ));
+
+    // The login test takes the stored password too. The fake site has no login.
+    let tested = s
+        .core
+        .test_aniworld_login(&account("me@example.org", ""))
+        .await;
+    assert!(
+        matches!(tested, Err(CoreError::Site(SiteError::Login(_)))),
+        "{tested:?}"
+    );
+    let tested = s
+        .core
+        .test_aniworld_login(&account("other@example.org", ""))
+        .await;
+    assert!(matches!(tested, Err(CoreError::Invalid(_))), "{tested:?}");
+
+    // Without an email there is no login.
+    settings.aniworld = kura_domain::SiteLogin::default();
+    s.core.save_settings(&settings).unwrap();
 }
 
 #[tokio::test]

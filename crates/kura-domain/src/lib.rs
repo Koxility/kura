@@ -429,6 +429,9 @@ pub struct Settings {
     pub auto_sync: AutoSync,
     /// Told to scan the series folders that got new episodes once the queue is empty.
     pub jellyfin: Jellyfin,
+    /// The account Kura logs in to AniWorld with: AniWorld asks no captcha before its
+    /// hoster links of a logged-in user.
+    pub aniworld: SiteLogin,
     /// How text stays readable over an ASCII background, for every account.
     pub backdrop: Backdrop,
 }
@@ -457,6 +460,30 @@ pub struct Jellyfin {
 impl Jellyfin {
     pub fn enabled(&self) -> bool {
         !self.url.trim().is_empty()
+    }
+}
+
+/// An account on a site. Off while `email` is empty.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SiteLogin {
+    pub email: String,
+    pub password: String,
+}
+
+impl SiteLogin {
+    pub fn enabled(&self) -> bool {
+        !self.email.trim().is_empty()
+    }
+}
+
+/// Never shows the password, so the settings can be logged.
+impl std::fmt::Debug for SiteLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiteLogin")
+            .field("email", &self.email)
+            .field("password", &if self.password.is_empty() { "" } else { "…" })
+            .finish()
     }
 }
 
@@ -547,6 +574,7 @@ impl Default for Settings {
             disabled_sites: Vec::new(),
             auto_sync: AutoSync::default(),
             jellyfin: Jellyfin::default(),
+            aniworld: SiteLogin::default(),
             backdrop: Backdrop::default(),
         }
     }

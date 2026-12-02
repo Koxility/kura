@@ -166,6 +166,13 @@ const AUTO_SYNC_REPORT: &str = "
 ALTER TABLE sync_runs ADD COLUMN report TEXT;
 ";
 
+/// 1.5.5 as first released: a hoster link pasted for a download. No longer used, but the
+/// migration stays: databases that ran it count it, and a migration list shorter than
+/// their count would refuse to open them.
+const PASTED_LINK: &str = "
+ALTER TABLE jobs ADD COLUMN link TEXT;
+";
+
 /// What became of an invite link that someone used to create an account.
 #[derive(Debug, PartialEq)]
 pub enum Redeemed {
@@ -271,6 +278,7 @@ impl Store {
             M::up(EMAIL_CHANGES),
             M::up(AUTO_SYNC_STATE),
             M::up(AUTO_SYNC_REPORT),
+            M::up(PASTED_LINK),
         ])
         .to_latest(&mut conn)?;
         Ok(Self {
@@ -993,6 +1001,33 @@ impl Store {
         Ok(())
     }
 
+    /// Gives a series its new address after the site moved it: its downloads, requests and
+    /// the last Auto-Sync check follow. An episode already known under the new address keeps
+    /// its record there; the old one stays behind.
+    pub fn move_title(&self, site: SiteId, from: &str, to: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let site = site.as_str();
+        tx.execute(
+            "UPDATE OR IGNORE jobs SET slug = ?3 WHERE site = ?1 AND slug = ?2",
+            params![site, from, to],
+        )?;
+        tx.execute(
+            "UPDATE requests SET slug = ?3 WHERE site = ?1 AND slug = ?2",
+            params![site, from, to],
+        )?;
+        tx.execute(
+            "UPDATE OR IGNORE sync_titles SET slug = ?3 WHERE site = ?1 AND slug = ?2",
+            params![site, from, to],
+        )?;
+        tx.execute(
+            "DELETE FROM sync_titles WHERE site = ?1 AND slug = ?2",
+            params![site, from],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// What the last Auto-Sync check of each title found, as saved.
     pub fn sync_results(&self) -> Result<Vec<(SiteId, String, String)>> {
         let conn = self.conn();
@@ -1523,6 +1558,47 @@ mod tests {
         );
         assert_eq!(store.claim_next().unwrap().unwrap().episode, episode(2));
         assert!(store.claim_next().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_moved_title_takes_its_downloads_and_checks_along() {
+        let (store, admin) = store_with_admin();
+        let old = |number| EpisodeId {
+            slug: "old-name".into(),
+            ..episode(number)
+        };
+        let new = |number| EpisodeId {
+            slug: "new-name".into(),
+            ..episode(number)
+        };
+        store.enqueue(&new_job(&old(1), admin.id)).unwrap();
+        store.enqueue(&new_job(&old(2), admin.id)).unwrap();
+        // Episode 2 was queued again under the new address already.
+        store.enqueue(&new_job(&new(2), admin.id)).unwrap();
+        store
+            .save_sync_result(SiteId::AniWorld, "old-name", "{}")
+            .unwrap();
+
+        store
+            .move_title(SiteId::AniWorld, "old-name", "new-name")
+            .unwrap();
+        let slugs: Vec<_> = store
+            .jobs()
+            .unwrap()
+            .into_iter()
+            .map(|job| (job.episode.slug, job.episode.number))
+            .collect();
+        assert_eq!(
+            slugs,
+            [
+                ("new-name".to_owned(), 1),
+                ("old-name".to_owned(), 2),
+                ("new-name".to_owned(), 2)
+            ]
+        );
+        let checks = store.sync_results().unwrap();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].1, "new-name");
     }
 
     #[test]

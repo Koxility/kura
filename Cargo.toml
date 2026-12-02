@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.5.4"
+version = "1.5.5"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -26,7 +26,7 @@ kura-store = { path = "crates/kura-store" }
 async-trait = "0.1"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-reqwest = { version = "0.13", features = ["json", "form", "query"] }
+reqwest = { version = "0.13", features = ["cookies", "json", "form", "query"] }
 scraper = "0.29"
 tokio = { version = "1", features = ["macros", "rt"] }
 

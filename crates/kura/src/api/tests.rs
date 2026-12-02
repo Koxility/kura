@@ -1648,6 +1648,12 @@ async fn an_admin_key_cannot_take_over_kura() {
     );
     let (_, settings) = server.get("/settings", &admin).await;
     assert_eq!(with_key(Method::PUT, "/settings", settings).await, 403);
+    // Nor can it try accounts on AniWorld through Kura.
+    let account = json!({ "email": "someone@example.org", "password": "guess" });
+    assert_eq!(
+        with_key(Method::POST, "/admin/aniworld/test", account).await,
+        403
+    );
 
     // Nothing changed, and the key still does what a program needs.
     let (_, users) = server.get("/users", &admin).await;
@@ -1705,6 +1711,31 @@ async fn the_jellyfin_key_is_kept_but_never_shown() {
     assert!(!shown.to_string().contains("JELLY-KEY-1"), "{shown}");
     assert_eq!(shown["jellyfin"]["api_key"], "");
     assert_eq!(shown["jellyfin"]["api_key_set"], true);
+    assert_eq!(shown["aniworld"]["password_set"], false);
+
+    // The AniWorld password goes in and never comes out; sent back empty, it stays.
+    let mut with_login = shown.clone();
+    with_login["aniworld"] = json!({ "email": "me@example.org", "password": "ANI-PASS-1" });
+    let (code, saved) = server
+        .call(Method::PUT, "/settings", &admin, with_login)
+        .await;
+    assert_eq!(code, 200);
+    assert!(!saved.to_string().contains("ANI-PASS-1"), "{saved}");
+    let (_, shown) = server.get("/settings", &admin).await;
+    assert!(!shown.to_string().contains("ANI-PASS-1"), "{shown}");
+    assert_eq!(
+        (
+            &shown["aniworld"]["password"],
+            &shown["aniworld"]["password_set"]
+        ),
+        (&json!(""), &json!(true))
+    );
+    // Not an account: refused before anything goes to AniWorld.
+    let bad = json!({ "email": "not an email", "password": "x" });
+    let (code, _) = server
+        .call(Method::POST, "/admin/aniworld/test", &admin, bad)
+        .await;
+    assert_eq!(code, 400);
 
     // Saving what the browser got back, with the empty key, keeps the key; testing uses it.
     let (code, _) = server

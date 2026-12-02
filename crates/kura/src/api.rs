@@ -116,6 +116,7 @@ fn router(core: Arc<Core>) -> Router {
         .route("/library/{root}", get(browse))
         .route("/admin/ip", get(public_ip))
         .route("/admin/jellyfin/test", post(test_jellyfin))
+        .route("/admin/aniworld/test", post(test_aniworld_login))
         .route("/admin/mail", get(mail_settings).put(save_mail))
         .route("/admin/mail/test", post(test_mail))
         .route("/users", get(users).post(create_user))
@@ -193,10 +194,13 @@ impl From<CoreError> for ApiError {
         let status = match &err {
             CoreError::Invalid(_)
             | CoreError::Folder(..)
-            | CoreError::Site(SiteError::BadSlug(_)) => StatusCode::BAD_REQUEST,
-            CoreError::UnknownSite | CoreError::SiteDisabled | CoreError::UnknownJob => {
-                StatusCode::NOT_FOUND
+            | CoreError::Site(SiteError::BadSlug(_) | SiteError::Login(_)) => {
+                StatusCode::BAD_REQUEST
             }
+            CoreError::UnknownSite
+            | CoreError::SiteDisabled
+            | CoreError::UnknownJob
+            | CoreError::Site(SiteError::NotFound(_)) => StatusCode::NOT_FOUND,
             CoreError::TooManyLogins(_)
             | CoreError::TooManyResets(_)
             | CoreError::TooManyTries(_) => StatusCode::TOO_MANY_REQUESTS,
@@ -1267,13 +1271,16 @@ async fn events(State(core): App, _: Session) -> impl IntoResponse {
 
 // Settings
 
-/// The settings as the browser sees them: the Jellyfin API key only as whether one is
-/// saved, like the mail password; plus the naming template that applies while they name none.
+/// The settings as the browser sees them: the Jellyfin API key and the AniWorld password
+/// only as whether one is saved, like the mail password; plus the naming template that
+/// applies while they name none.
 fn settings_view(settings: &Settings) -> ApiResult<Value> {
     let mut view = serde_json::to_value(settings)
         .map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()))?;
     view["jellyfin"]["api_key"] = json!("");
     view["jellyfin"]["api_key_set"] = json!(!settings.jellyfin.api_key.trim().is_empty());
+    view["aniworld"]["password"] = json!("");
+    view["aniworld"]["password_set"] = json!(!settings.aniworld.password.is_empty());
     view["naming_template_default"] = json!(kura_core::default_template());
     Ok(view)
 }
@@ -1366,6 +1373,18 @@ async fn test_jellyfin(
     Ok(Json(
         json!({ "server": core.test_jellyfin(&jellyfin).await? }),
     ))
+}
+
+/// Logs in to AniWorld with these details on the side. An empty password means the stored
+/// one, for the same account. Needs a login with the password: a key that got out could
+/// otherwise try accounts on AniWorld through Kura.
+async fn test_aniworld_login(
+    State(core): App,
+    _: BrowserAdmin,
+    Json(login): Json<kura_domain::SiteLogin>,
+) -> ApiResult<Json<Value>> {
+    core.test_aniworld_login(&login).await?;
+    Ok(Json(json!({ "logged_in": true })))
 }
 
 // Web app
