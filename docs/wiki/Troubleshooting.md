@@ -46,7 +46,9 @@ The site changed its pages. Check for a Kura update; if there is none yet, open 
 
 ## A download from AniWorld says "the site asks for a browser check"
 
-AniWorld can ask a connection for a browser check (Cloudflare Turnstile) before it sends on to a hoster; whether it does depends on the site, not on Kura. Kura follows AniWorld's links the way it follows SerienStream's and does not get around the check. When the check comes, Kura's log says which one, e.g. `AniWorld asks for a check before its hoster links: turnstile_altcha` (`docker compose logs kura`); please add that line to an [issue](https://github.com/Koxility/kura/issues).
+AniWorld asks for a browser check (Cloudflare Turnstile) before it sends on to a hoster, but not when you are logged in. Kura does not get around the check: enter your aniworld.to account under *Settings → AniWorld* (see [[Configuration|Configuration#settings--aniworld]]) and click *Test login*.
+
+If downloads still say so with a login set, check Kura's log (`docker compose logs kura`). `logged in to AniWorld` shows that the login worked, and `AniWorld asks for no check before its hoster links` that the episode pages came without the check. If the log still says `AniWorld asks for a check before its hoster links: …` after logging in, please add those lines to an [issue](https://github.com/Koxility/kura/issues).
 
 ## A series is gone from AniWorld after its rebuild
 

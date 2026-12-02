@@ -4,9 +4,9 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
-## [1.5.5] - 2026-12-01
+## [1.5.5] - 2026-12-02
 
-AniWorld rebuilt its website, and nearly everything Kura did with it stopped working. This release reads the new site.
+AniWorld rebuilt its website, and nearly everything Kura did with it stopped working. This release reads the new site and logs in to it, so its hoster links work again. It replaces the first 1.5.5 of 2026-12-01, which was withdrawn.
 
 ### Fixed
 
@@ -14,9 +14,14 @@ AniWorld rebuilt its website, and nearly everything Kura did with it stopped wor
 - **English subtitles are English subtitles.** On the new site, language number 2 is Japanese audio with English subtitles; Kura reads the site's audio and subtitle tracks instead of guessing from flags.
 - **Series AniWorld gave a new address are followed.** The rebuild renamed some series (*Frieren* is now at `frieren-beyond-journeys-end`), and their old address is gone. Before each Auto-Sync run, and when a download's page is gone, Kura looks such a series up by its title (also by its other names) and moves its downloads, requests, Auto-Sync checks and settings to the new address once the IMDb ID matches, or, without one, the only series of the same title does. A series without a sure match stays where it was; Kura's log says so, and adding it again from its new page helps.
 
+### Added
+
+- **AniWorld login** under *Settings → AniWorld*. AniWorld now asks for a browser check (Cloudflare Turnstile) before it sends on to a hoster, but not when you are logged in. Enter the email and password of your aniworld.to account; Kura logs in through AniWorld's login form (it has no captcha) and logs in again when the session ends. *Test login* tries the account before you save. Like the Jellyfin key, the password is never shown again, also not in the exported configuration; an empty field keeps it for the same email. Testing a login needs a login with the password, not an API key.
+
 ### Changed
 
-- **AniWorld's hoster links work like SerienStream's**: the episode page's link is followed to the hoster, with the session the page started, as a browser keeps it. AniWorld can ask some connections for a browser check (Cloudflare Turnstile) before it sends on to a hoster. Kura does not get around that check; a download that meets it fails with "the site asks for a browser check" instead of the misleading "no stream found", and Kura's log names the check the site asked for (`AniWorld asks for a check before its hoster links: …`).
+- **AniWorld's hoster links work like SerienStream's**: the episode page's link is followed to the hoster, with the session the page started, as a browser keeps it. Kura does not get around AniWorld's browser check. Without a login, a download that meets it fails with "the site asks for a browser check … set up the AniWorld login" instead of the misleading "no stream found", and Kura's log names the check the site asked for (`AniWorld asks for a check before its hoster links: …`).
+- **A database that ran the first 1.5.5 opens.** That version added a column for links pasted by hand, which is no longer used; it stays, so Kura starts on such a database, and on one from 1.5.4.
 - Films and specials on AniWorld are season 0 with the same addresses as every other season; numbers stay as they were.
 - AniWorld's search sends covers with its results, so no title page is read for them any more.
 - The calendar shows today and the next six days, read from the site's calendar data.

@@ -95,6 +95,15 @@ The Auto-Sync page shows, per series, the languages it has, the episodes on disk
 
 When the queue is empty (nothing queued, nothing downloading), Kura asks Jellyfin once to scan the series folders that got new episodes: a finished season, a batch from Auto-Sync or a single episode. Only those folders are scanned, never the whole library, and several downloads in a row cause one scan, not one each. A failed download stays in the queue and does not hold the scan back. If Jellyfin mounts a library under another path, set **Path in Jellyfin** for that library under *Settings → Library*.
 
+## Settings → AniWorld
+
+AniWorld asks for a browser check (Cloudflare Turnstile) before it sends on to a hoster, but not when you are logged in. Without a login, AniWorld downloads fail with "the site asks for a browser check".
+
+- **Email** and **Password** of your aniworld.to account. An empty email switches the login off.
+- **Test login** logs in with them on the side, before you save.
+
+Kura logs in through AniWorld's own login form and again whenever an episode page shows the session has ended. Like the Jellyfin key, the password is never shown again, also not in the exported configuration; leave the field empty to keep it. It is kept only for the same email, so another email needs the password again.
+
 ## Settings → Account
 
 Every account changes its name (five times in a row, then it has to wait a little), its password (the current one is needed; other devices are logged out and the account's API keys are deleted) and an optional email address, which is where a password reset link goes; changing it also needs the current password, except in the first 10 minutes after logging in. A new address counts once the link Kura mails to it is opened (it works once and for 24 hours); until then reset links keep going to the old one, and without a mail server no new address can be added. Every address belongs to one account, and to an open invite, whatever the case of its letters: `Sam@Example.org` and `sam@example.org` are the same. An address an admin sets under *Users* counts at once. After logging in, an account without an email is asked once for one while mail is set up (*Not now* ends it for good). **API keys** let other programs, such as Musubi, use Kura instead of logging in; a key is shown once when it is created and can do what the account can, except change the password, the email or the keys.
