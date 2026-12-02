@@ -4,6 +4,19 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.5.6] - 2026-12-02
+
+AniWorld downloads stopped at its captcha check partway through a season. Kura now logs in to AniWorld the way that lasts: with the remember-me cookie of your own account.
+
+### Changed
+
+- **The AniWorld login is your account's `remember_token`, not email and password.** The session Kura got from AniWorld's login form ran out after about two hours, and a download could then meet the captcha check (Cloudflare Turnstile) again. AniWorld's remember-me cookie alone lets hoster links through, from any address. Under *Settings → AniWorld*, paste the value of the cookie `remember_token` from your browser, logged in on aniworld.to; Kura asks AniWorld whether it takes it before saving. It is saved apart from the other settings (`PUT`/`DELETE /admin/aniworld/token`), never shown again, and stays valid until you log out of aniworld.to everywhere or change your password. If AniWorld stops taking it, Kura's log says so once.
+- **Kura keeps no AniWorld password any more.** The email and password saved under 1.5.5 are deleted at the first start; paste the token once instead.
+
+### Fixed
+
+- **A link that meets the check or has expired is fetched again.** AniWorld's links to a hoster expire (`410 Gone`). Kura used the links it read once for every try of a download; now a link that ends at the check or expired makes Kura read the episode page once more and try the fresh links, before the download fails.
+
 ## [1.5.5] - 2026-12-02
 
 AniWorld rebuilt its website, and nearly everything Kura did with it stopped working. This release reads the new site and logs in to it, so its hoster links work again. It replaces the first 1.5.5 of 2026-12-01, which was withdrawn.
@@ -412,7 +425,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.5.5...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.5.6...HEAD
+[1.5.6]: https://github.com/Koxility/kura/compare/v1.5.5...v1.5.6
 [1.5.5]: https://github.com/Koxility/kura/compare/v1.5.4...v1.5.5
 [1.5.4]: https://github.com/Koxility/kura/compare/v1.5.3...v1.5.4
 [1.5.3]: https://github.com/Koxility/kura/compare/v1.5.2...v1.5.3
