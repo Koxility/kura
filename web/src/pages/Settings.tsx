@@ -596,8 +596,8 @@ function Jellyfin({ draft, change }: SectionProps) {
 }
 
 /**
- * The AniWorld login: the `remember_token` cookie of the admin's own account. AniWorld asks a
- * logged-in user no captcha before its hoster links. Saved on its own, not with the rest.
+ * The AniWorld login: the `remember_token` cookie of the admin's own account, sent only when
+ * asking for a link to a hoster. Saved on its own, not with the rest.
  */
 function AniWorld() {
   const client = useQueryClient();
@@ -621,9 +621,9 @@ function AniWorld() {
   return (
     <>
       <p className={styles.hint}>
-        AniWorld asks for a browser check (Cloudflare Turnstile) before it sends on to a hoster,
-        but not when you are logged in. Kura logs in with the remember-me cookie of your own
-        account; it keeps no password.
+        AniWorld can show a browser check (Cloudflare Turnstile) in place of the link to a
+        hoster. With the remember-me cookie of your own account, Kura asks for those links as
+        you, logged in; every other page it reads without it. It keeps no password.
       </p>
       <ol className={styles.hint}>
         <li>Log in on aniworld.to in your browser.</li>

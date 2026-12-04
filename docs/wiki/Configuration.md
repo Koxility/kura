@@ -97,13 +97,13 @@ When the queue is empty (nothing queued, nothing downloading), Kura asks Jellyfi
 
 ## Settings → AniWorld
 
-AniWorld asks for a browser check (Cloudflare Turnstile) before it sends on to a hoster, but not when you are logged in. Kura logs in with the remember-me cookie of your own aniworld.to account; it keeps no password. Without it, AniWorld downloads fail with "the site asks for a browser check".
+AniWorld can show a browser check (Cloudflare Turnstile) in place of the link to a hoster, and switches it on and off. With the remember-me cookie of your own aniworld.to account, Kura asks for those links as you, logged in; it sends the cookie only with them, one at a time and at least 3 seconds apart, and reads every other page without it. It keeps no password.
 
 1. Log in on [aniworld.to](https://aniworld.to) in your browser.
 2. Open the developer tools (F12, on macOS Cmd+Option+I): in Chrome, Edge, Brave or Opera *Application → Storage → Cookies → https://aniworld.to*, in Firefox *Storage → Cookies → https://aniworld.to*, in Safari (after enabling the Develop menu under *Settings → Advanced*) *Develop → Show Web Inspector → Storage → Cookies → aniworld.to*.
 3. Copy the **Value** of the cookie `remember_token`, paste it into **remember_token** and click **Save login**.
 
-Kura asks AniWorld whether it takes the token before saving it; a pasted `remember_token=…; Path=/` or quotes around it are cleaned up. The token is saved apart from the other settings: it is never shown again, also not in the exported configuration, and the general *Save* leaves it alone. **Remove login** takes it out. It stays valid until you log out of aniworld.to everywhere or change your password; then copy it again. If AniWorld stops taking it, Kura's log says `AniWorld does not take the remember_token any more`.
+Kura asks AniWorld whether it takes the token before saving it; a pasted `remember_token=…; Path=/` or quotes around it are cleaned up. The token is saved apart from the other settings: it is never shown again, also not in the exported configuration, and the general *Save* leaves it alone. **Remove login** takes it out. It stays valid until you log out of aniworld.to everywhere or change your password; then copy it again.
 
 ## Settings → Account
 
