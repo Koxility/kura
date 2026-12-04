@@ -33,7 +33,7 @@ use kura_domain::{
     SiteLogin, Stream, TitleRef,
 };
 use kura_download::{DownloadError, Progress};
-use kura_hosters::Hoster;
+use kura_hosters::{Hoster, HosterError, SITE_GATE};
 pub use kura_sites::SiteError;
 use kura_sites::{AniWorld, SerienStream, Site};
 use kura_store::{NewJob, Store, StoreError};
@@ -245,6 +245,19 @@ const TRIES: u32 = 3;
 
 /// The wait before the second try; the third waits twice as long. None in tests.
 const RETRY_PAUSE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
+
+/// How often downloads that met a site's captcha check are tried again, once the rest of the
+/// queue is through.
+const GATE_RETRY: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 120_000 });
+
+/// What the queue shows after the check's message.
+const GATE_RETRY_NOTE: &str =
+    "Kura tries again every 2 minutes once the rest of the queue is through";
+
+/// Whether a download's error is the site's captcha check.
+fn met_the_check(error: &str) -> bool {
+    error.starts_with(kura_hosters::SITE_GATE)
+}
 
 /// Most seasons one selection may name. Every season is a page fetched from the site, so a
 /// selection with thousands of them would keep the site busy for hours. Long series have a few
@@ -663,10 +676,17 @@ impl Core {
         let jobs = self.store.jobs()?;
         let job = jobs.iter().find(|job| job.id == id);
         let job = job.ok_or(CoreError::UnknownJob)?;
+        let queued = self.requeue(job, Some(user_id))?;
+        self.changed();
+        Ok(queued)
+    }
+
+    /// Queues a failed or cancelled download again with the choices it had.
+    fn requeue(&self, job: &Job, user_id: Option<i64>) -> Result<bool> {
         let queued = self.store.enqueue(&NewJob {
             episode: &job.episode,
             series_title: &job.series_title,
-            user_id: Some(user_id),
+            user_id,
             language: job.language,
             hoster: job.hoster.as_deref(),
             dir: &job.dir,
@@ -675,8 +695,69 @@ impl Core {
             replace_done: false,
             replaces: &job.replaces,
         })?;
-        self.changed();
         Ok(queued.is_some())
+    }
+
+    /// Every [`GATE_RETRY`], once nothing is waiting or running, queues the downloads that
+    /// met a site's captcha check again: first the oldest alone, as a probe, so a check that
+    /// is still on costs one request; once that one got through, all the others.
+    async fn retry_gated(self: Arc<Self>) {
+        let mut probe: Option<i64> = None;
+        loop {
+            tokio::time::sleep(GATE_RETRY).await;
+            match self.retry_gated_once(probe) {
+                Ok(next) => probe = next,
+                Err(err) => {
+                    tracing::warn!("could not queue downloads again after the check: {err}")
+                }
+            }
+        }
+    }
+
+    /// One round of [`Core::retry_gated`]; returns the probe now out.
+    fn retry_gated_once(&self, probe: Option<i64>) -> Result<Option<i64>> {
+        let jobs = self.store.jobs()?;
+        let busy = jobs
+            .iter()
+            .any(|job| matches!(job.state, JobState::Queued | JobState::Running));
+        if busy {
+            return Ok(probe);
+        }
+        let mut gated: Vec<&Job> = jobs
+            .iter()
+            .filter(|job| job.state == JobState::Failed && !job.hidden)
+            .filter(|job| job.error.as_deref().is_some_and(met_the_check))
+            .collect();
+        if gated.is_empty() {
+            return Ok(None);
+        }
+        gated.sort_by_key(|job| (job.queued_at, job.id));
+        let through = probe.is_some_and(|id| {
+            jobs.iter()
+                .any(|job| job.id == id && job.state == JobState::Done)
+        });
+        let next = if through {
+            tracing::info!(
+                "the check let a download through; queueing the {} others again",
+                gated.len()
+            );
+            for job in &gated {
+                self.requeue(job, None)?;
+            }
+            None
+        } else {
+            let oldest = gated[0];
+            tracing::info!(
+                "trying {} S{:02}E{:03} again after the site's check",
+                oldest.series_title,
+                oldest.episode.season,
+                oldest.episode.number,
+            );
+            self.requeue(oldest, None)?;
+            Some(oldest.id)
+        };
+        self.changed();
+        Ok(next)
     }
 
     /// Takes finished, failed and cancelled downloads off the queue page and returns how
@@ -729,6 +810,7 @@ impl Core {
     /// Works through the queue until the store fails. Run it once, for the life of the server.
     pub async fn run(self: Arc<Self>) -> Result<()> {
         self.store.requeue_interrupted()?;
+        tokio::spawn(self.clone().retry_gated());
         loop {
             // Read every round, so a changed setting applies without a restart.
             let parallel = usize::from(self.store.settings()?.parallel.max(1));
@@ -823,9 +905,10 @@ impl Core {
         }
 
         let mut failures = Vec::new();
-        // A second round with fresh links when the first met the site's check or an expired
-        // link: the episode page hands out new ones.
-        for round in 1..=2 {
+        // A second round with fresh links when the first met an expired link: the episode
+        // page hands out new ones. The site's check is on for every link at once, so the
+        // first one ends the download; it is tried again later (see `retry_gated`).
+        'rounds: for round in 1..=2 {
             let mut stale = false;
             for &language in &languages {
                 for name in &hosters {
@@ -837,13 +920,18 @@ impl Core {
                         |link: &&HosterLink| link.language == language && link.hoster == *name;
                     for link in links.iter().filter(wanted) {
                         let target = target(language);
-                        let fetched = self.fetch(job.id, hoster.as_ref(), link, &target, format);
+                        let fetched =
+                            self.fetch(job.id, site, hoster.as_ref(), link, &target, format);
                         match fetched.await {
                             Ok(()) => return Ok((target, language)),
                             Err(failure) => {
                                 stale |= failure.fresh_link;
                                 let language = language.as_str();
                                 failures.push(format!("{name}, {language}: {}", failure.reason));
+                                if failure.check {
+                                    failures.retain(|failure| failure.ends_with(SITE_GATE));
+                                    break 'rounds;
+                                }
                             }
                         }
                     }
@@ -853,7 +941,7 @@ impl Core {
                 break;
             }
             tracing::info!(
-                "download {}: the site's links met its check or expired; reading them again",
+                "download {}: the site's links expired; reading them again",
                 job.id
             );
             match site.links(&episode).await {
@@ -874,7 +962,7 @@ impl Core {
             .all(|failure| failure.ends_with(kura_hosters::SITE_GATE))
         {
             // Every link met the site's check; that is the one thing to say.
-            Err(kura_hosters::SITE_GATE.to_owned())
+            Err(format!("{}. {GATE_RETRY_NOTE}.", kura_hosters::SITE_GATE))
         } else {
             Err(failures.join("; "))
         }
@@ -885,6 +973,7 @@ impl Core {
     async fn fetch(
         &self,
         id: i64,
+        site: &dyn Site,
         hoster: &dyn Hoster,
         link: &HosterLink,
         target: &Path,
@@ -892,7 +981,7 @@ impl Core {
     ) -> std::result::Result<(), Failure> {
         let mut tried = 1;
         loop {
-            let failure = match self.attempt(id, hoster, link, target, format).await {
+            let failure = match self.attempt(id, site, hoster, link, target, format).await {
                 Ok(()) => return Ok(()),
                 Err(failure) => failure,
             };
@@ -921,20 +1010,31 @@ impl Core {
         }
     }
 
-    /// One try: resolves the link and downloads the stream. The error says why it failed and
-    /// whether another try may work.
+    /// One try: asks the site where its link leads, resolves the hoster and downloads the
+    /// stream. The error says why it failed and whether another try may work.
     async fn attempt(
         &self,
         id: i64,
+        site: &dyn Site,
         hoster: &dyn Hoster,
         link: &HosterLink,
         target: &Path,
         format: OutputFormat,
     ) -> std::result::Result<(), Failure> {
-        let stream = hoster.resolve(&link.url).await.map_err(|err| Failure {
+        let address = site.player(link).await.map_err(|err| Failure {
+            reason: err.to_string(),
+            temporary: !matches!(
+                err,
+                SiteError::Gate | SiteError::Expired | SiteError::BadSlug(_)
+            ),
+            fresh_link: matches!(err, SiteError::Expired),
+            check: matches!(err, SiteError::Gate),
+        })?;
+        let stream = hoster.resolve(&address).await.map_err(|err| Failure {
             reason: err.to_string(),
             temporary: err.is_temporary(),
-            fresh_link: err.needs_fresh_link(),
+            fresh_link: matches!(err, HosterError::Expired),
+            check: matches!(err, HosterError::SiteGate),
         })?;
         let mut report = |progress: Progress| self.report(id, progress);
         let done = self
@@ -944,6 +1044,7 @@ impl Core {
             reason: err.to_string(),
             temporary: err.is_stream_failure(),
             fresh_link: false,
+            check: false,
         })
     }
 
@@ -963,9 +1064,10 @@ struct Failure {
     reason: String,
     /// Asking again with the same link may work.
     temporary: bool,
-    /// The site's link itself is the trouble (its captcha check, or expired); a fresh one
-    /// from the episode page may work.
+    /// The site's link expired; a fresh one from the episode page may work.
     fresh_link: bool,
+    /// The site showed its captcha check, which holds for every link: no use trying more now.
+    check: bool,
 }
 
 /// Single `(season, episode)` pairs.

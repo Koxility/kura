@@ -37,7 +37,17 @@ pub enum SiteError {
     /// Logging in to the site did not work; the text says why.
     #[error("{0}")]
     Login(&'static str),
+    /// The site showed its captcha check instead of sending on to the hoster.
+    #[error("{SITE_GATE}")]
+    Gate,
+    /// The site's link to the hoster ran out (410 Gone); the episode page has a fresh one.
+    #[error("the site's link to the hoster expired (410 Gone)")]
+    Expired,
 }
+
+/// What a download that met a site's captcha check says.
+pub const SITE_GATE: &str =
+    "AniWorld showed its Cloudflare Turnstile check instead of the link to the hoster";
 
 pub type Result<T> = std::result::Result<T, SiteError>;
 
@@ -92,6 +102,12 @@ pub trait Site: Send + Sync {
         self.search(title).await
     }
 
+    /// The address of the hoster one of the site's links leads to. By default the link is
+    /// that address already, or a redirect the hoster's own request follows.
+    async fn player(&self, link: &HosterLink) -> Result<String> {
+        Ok(link.url.clone())
+    }
+
     /// The account to log in with when the site asks for one; `None` logs in no more.
     fn set_login(&self, _login: Option<SiteLogin>) {}
 
@@ -131,14 +147,24 @@ pub fn http_client() -> reqwest::Result<reqwest::Client> {
 
 /// A client like [`http_client`] with cookies of its own, e.g. to try a login on the side.
 fn client_with(jar: Arc<reqwest::cookie::Jar>) -> reqwest::Result<reqwest::Client> {
+    builder().cookie_provider(jar).build()
+}
+
+/// A client without cookies that follows no redirect: for a site's link to a hoster, so the
+/// login sent with it goes to the site alone and the answer's `Location` can be read.
+fn player_client() -> reqwest::Result<reqwest::Client> {
+    builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
+
+fn builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .dns_resolver(guard::resolver())
         .redirect(guard::redirects())
-        .cookie_provider(jar)
         // Both sites answer a browser user agent; others are not guaranteed.
         .user_agent("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")
         .timeout(Duration::from_secs(30))
-        .build()
 }
 
 async fn get(http: &reqwest::Client, url: &str) -> Result<String> {
