@@ -99,6 +99,20 @@ impl Site for FakeSite {
             .collect())
     }
 
+    /// The site's check the first two times for a link with `check-twice`, as when the site
+    /// switches it off again a little later; any other link is the hoster's address.
+    async fn player(&self, link: &HosterLink) -> kura_sites::Result<String> {
+        if link.url.contains("check-twice") {
+            static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+            let mut asked = ASKED.lock().unwrap();
+            asked.push(link.url.clone());
+            if asked.iter().filter(|url| **url == link.url).count() <= 2 {
+                return Err(SiteError::Gate);
+            }
+        }
+        Ok(link.url.clone())
+    }
+
     async fn links(&self, episode: &EpisodeId) -> kura_sites::Result<Vec<HosterLink>> {
         if episode.slug.starts_with("old-") {
             return Err(SiteError::NotFound(format!("/anime/{}", episode.slug)));
@@ -192,7 +206,14 @@ impl Hoster for FakeHoster {
             // The site's captcha check instead of the hoster.
             return Err(HosterError::SiteGate);
         }
-        if url.contains("expired") {
+        if url.contains("expired-once") {
+            static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+            let mut seen = SEEN.lock().unwrap();
+            if !seen.iter().any(|seen| seen == url) {
+                seen.push(url.to_owned());
+                return Err(HosterError::Expired);
+            }
+        } else if url.contains("expired") {
             return Err(HosterError::Expired);
         }
         let mut url = url.to_owned();
@@ -469,22 +490,85 @@ async fn a_site_asking_for_a_captcha_says_so() {
     );
     s.queue(first(), Choices::default()).await.unwrap();
     let jobs = states(&s.core, &[JobState::Failed]).await;
-    // One plain sentence, not one per hoster and language.
-    assert_eq!(jobs[0].error.as_deref(), Some(kura_hosters::SITE_GATE));
+    // One plain sentence, not one per hoster and language, and when it is tried again.
+    let error = jobs[0].error.as_deref().unwrap();
+    assert!(error.starts_with(kura_hosters::SITE_GATE), "{error}");
+    assert!(error.ends_with("every 2 minutes once the rest of the queue is through."));
 }
 
 #[tokio::test]
-async fn links_that_meet_the_check_are_read_again_once() {
+async fn a_download_that_met_the_check_is_tried_again_once_the_queue_is_through() {
     let s = setup(
         vec![link(
             Language::GermanDub,
             "voe",
-            "https://site/r?gate-once-fresh-links",
+            "https://site/r?check-twice-retried",
         )],
         1,
     );
     s.queue(first(), Choices::default()).await.unwrap();
-    // The first round met the check; the second, with the links read again, got through.
+    // Both rounds met the check, then the site let the next try through: nobody retried.
+    states(&s.core, &[JobState::Done]).await;
+    assert_eq!(s.downloads.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_probe_goes_first_and_the_others_follow_once_it_got_through() {
+    let s = setup(Vec::new(), 1);
+    let gated = |slug: &str| {
+        let id = s.queue_old(slug, "Gated", "none");
+        s.core.store.claim_next().unwrap();
+        let error = format!("{}. Kura tries again.", kura_hosters::SITE_GATE);
+        s.core.store.fail(id, &error).unwrap();
+        id
+    };
+    // Set up before the worker sees them: the test runs on one thread.
+    let first = gated("lantern-road-a");
+    let second = gated("lantern-road-b");
+    let cancelled = s.queue_old("lantern-road-c", "Gated", "none");
+    s.core.store.cancel(cancelled).unwrap();
+
+    // The oldest alone goes again.
+    assert_eq!(s.core.retry_gated_once(None).unwrap(), Some(first));
+    let state = |id| {
+        s.core
+            .jobs()
+            .unwrap()
+            .into_iter()
+            .find(|job| job.id == id)
+            .unwrap()
+            .state
+    };
+    assert_eq!(
+        (state(first), state(second)),
+        (JobState::Queued, JobState::Failed)
+    );
+    // While something waits, nothing happens.
+    assert_eq!(s.core.retry_gated_once(Some(first)).unwrap(), Some(first));
+    // It got through: the others follow, the cancelled one stays as it is.
+    let done = s.core.store.claim_next().unwrap().unwrap();
+    assert_eq!(done.id, first);
+    s.core
+        .store
+        .finish(first, "/x.mkv", Language::GermanDub)
+        .unwrap();
+    assert_eq!(s.core.retry_gated_once(Some(first)).unwrap(), None);
+    assert_eq!(state(second), JobState::Queued);
+    assert_eq!(state(cancelled), JobState::Cancelled);
+}
+
+#[tokio::test]
+async fn expired_links_are_read_again_once() {
+    let s = setup(
+        vec![link(
+            Language::GermanDub,
+            "voe",
+            "https://site/r?expired-once-fresh-links",
+        )],
+        1,
+    );
+    s.queue(first(), Choices::default()).await.unwrap();
+    // The first round met an expired link; the second, with the links read again, got through.
     states(&s.core, &[JobState::Done]).await;
     assert_eq!(s.downloads.lock().unwrap().len(), 1);
 
@@ -499,6 +583,28 @@ async fn links_that_meet_the_check_are_read_again_once() {
         jobs[0].error.as_deref(),
         Some("voe, german_dub: the link expired (410 Gone)")
     );
+}
+
+#[tokio::test]
+async fn the_first_check_ends_the_download_without_trying_more_links() {
+    let s = setup(
+        vec![
+            link(Language::GermanDub, "voe", "https://site/r?gate-first"),
+            link(Language::GermanDub, "vidmoly", "https://vidmoly/would-work"),
+        ],
+        1,
+    );
+    s.queue(first(), Choices::default()).await.unwrap();
+    let jobs = states(&s.core, &[JobState::Failed]).await;
+    assert!(
+        jobs[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .starts_with(kura_hosters::SITE_GATE)
+    );
+    // The check holds for every link: the second hoster was not asked.
+    assert!(s.downloads.lock().unwrap().is_empty());
 }
 
 impl Setup {

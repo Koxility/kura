@@ -33,22 +33,18 @@ const NEWEST: usize = 50;
 /// The calendar shows today and the six days after it, one section per weekday.
 const CALENDAR_DAYS: u64 = 7;
 
+/// The least time between two requests for links to hosters, which carry the user's login.
+const PLAYER_PAUSE: Duration = Duration::from_secs(3);
+
 pub struct AniWorld {
     http: reqwest::Client,
     /// The home page and when it was fetched.
     home: Mutex<Option<(Instant, Arc<String>)>>,
-    /// The check the episode pages last asked for before their hoster links, so the log
-    /// says when it changes and not on every episode.
-    gate: Mutex<Option<String>>,
-    /// Whether a login is set, and whether the site was found to ignore it, so the log says
-    /// that once.
-    login: Mutex<Login>,
-}
-
-#[derive(Default)]
-struct Login {
-    set: bool,
-    rejected: bool,
+    /// The `remember_token` of the user's account. It goes only with the requests for the
+    /// links to hosters; every other page is read without it.
+    token: Mutex<Option<String>>,
+    /// When the last link to a hoster was asked for: one at a time, with a pause between.
+    turn: tokio::sync::Mutex<Option<Instant>>,
 }
 
 impl AniWorld {
@@ -56,13 +52,16 @@ impl AniWorld {
         Self {
             http,
             home: Mutex::default(),
-            gate: Mutex::default(),
-            login: Mutex::default(),
+            token: Mutex::default(),
+            turn: tokio::sync::Mutex::default(),
         }
     }
 
-    fn login(&self) -> std::sync::MutexGuard<'_, Login> {
-        self.login.lock().unwrap_or_else(PoisonError::into_inner)
+    fn token(&self) -> Option<String> {
+        self.token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The home page, from memory while it is fresh.
@@ -184,40 +183,53 @@ impl Site for AniWorld {
     async fn links(&self, episode: &EpisodeId) -> Result<Vec<HosterLink>> {
         let season = season_url(check_slug(&episode.slug)?, episode.season);
         let html = get(&self.http, &format!("{season}/episode-{}", episode.number)).await?;
-        {
-            let mut login = self.login();
-            let rejected = login.set && is_logged_in(&html) == Some(false);
-            if rejected && !login.rejected {
-                tracing::warn!(
-                    "AniWorld does not take the remember_token any more; copy it again \
-                     (Settings → AniWorld)"
-                );
-            }
-            login.rejected = rejected;
-        }
-        let tier = gate_tier(&html);
-        let mut last = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
-        if *last != tier {
-            match &tier {
-                Some(tier) => {
-                    tracing::info!("AniWorld asks for a check before its hoster links: {tier}")
-                }
-                None => tracing::info!("AniWorld asks for no check before its hoster links"),
-            }
-            last.clone_from(&tier);
-        }
         Ok(parse_links(&html))
     }
 
-    /// The token goes into the cookies every client shares, so the site's pages and its
-    /// hoster links come as to the logged-in user. `None` takes it out again.
-    fn set_login(&self, login: Option<SiteLogin>) {
-        let login = login.filter(SiteLogin::enabled);
-        put_token(crate::JAR.as_ref(), login.as_ref());
-        *self.login() = Login {
-            set: login.is_some(),
-            rejected: false,
+    /// Asks for the link on its own, without cookies and without following it: only this
+    /// request carries the user's login, as AniWorld-Downloader does it, and the answer's
+    /// `Location` is the hoster. One link at a time, at least [`PLAYER_PAUSE`] apart.
+    async fn player(&self, link: &HosterLink) -> Result<String> {
+        let Ok(url) = reqwest::Url::parse(&link.url) else {
+            return Ok(link.url.clone());
         };
+        let own = url.scheme() == "https"
+            && matches!(url.host_str(), Some("aniworld.to" | "www.aniworld.to"))
+            && url.path() == "/r";
+        if !own {
+            return Ok(link.url.clone());
+        }
+        let token = self.token();
+        let mut last = self.turn.lock().await;
+        if let Some(last) = *last {
+            tokio::time::sleep(wait_before(last, Instant::now(), PLAYER_PAUSE)).await;
+        }
+        let mut request = crate::player_client()?.get(url);
+        if let Some(token) = &token {
+            request = request.header(reqwest::header::COOKIE, format!("{TOKEN_COOKIE}={token}"));
+        }
+        let answer = request.send().await;
+        *last = Some(Instant::now());
+        drop(last);
+        let answer = answer?;
+        let status = answer.status().as_u16();
+        let location = answer
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let body = if location.is_some() {
+            String::new()
+        } else {
+            answer.text().await.unwrap_or_default()
+        };
+        player_answer(status, location.as_deref(), &body)
+    }
+
+    /// Kept for the links to hosters; nothing else carries it.
+    fn set_login(&self, login: Option<SiteLogin>) {
+        let token = login.filter(SiteLogin::enabled).map(|login| login.token);
+        *self.token.lock().unwrap_or_else(PoisonError::into_inner) = token;
     }
 
     /// With cookies of its own, holding only this token: the home page of a logged-in user
@@ -235,6 +247,36 @@ impl Site for AniWorld {
             None => Err(SiteError::Layout("login state")),
         }
     }
+}
+
+/// What a link to a hoster answered: a redirect to the hoster, the captcha check, or an
+/// expired link.
+fn player_answer(status: u16, location: Option<&str>, body: &str) -> Result<String> {
+    if status == 410 {
+        return Err(SiteError::Expired);
+    }
+    if let Some(location) = location.filter(|_| (300..400).contains(&status)) {
+        let base = reqwest::Url::parse(&format!("{BASE}/r")).expect("the base address is valid");
+        let target = base
+            .join(location)
+            .map_err(|_| SiteError::Layout("link to the hoster"))?;
+        let host = target.host_str().unwrap_or_default();
+        return match target.scheme() {
+            // Sent back to the site: its home page or the check, not a hoster.
+            _ if host == "aniworld.to" || host.ends_with(".aniworld.to") => Err(SiteError::Gate),
+            "http" | "https" if !host.is_empty() => Ok(target.into()),
+            _ => Err(SiteError::Layout("link to the hoster")),
+        };
+    }
+    if body.contains("frameBridge") {
+        return Err(SiteError::Gate);
+    }
+    Err(SiteError::Layout("link to the hoster"))
+}
+
+/// How long to wait before the next link to a hoster, so they come at least `pause` apart.
+fn wait_before(last: Instant, now: Instant, pause: Duration) -> Duration {
+    pause.saturating_sub(now.saturating_duration_since(last))
 }
 
 /// Puts AniWorld's remember-me cookie into `jar`, or an expired one that takes it out.
@@ -636,19 +678,6 @@ fn calendar_entry(entry: Announced) -> Option<CalendarEntry> {
     })
 }
 
-/// The check an episode page will ask for before it sends on to a hoster, as the page names
-/// it, e.g. `turnstile_altcha`; `None` for no check.
-fn gate_tier(html: &str) -> Option<String> {
-    let doc = Html::parse_document(html);
-    let tier = first_attr(
-        doc.root_element(),
-        "#episode-redirect-gate-root[data-redirect-gate-tier]",
-        "data-redirect-gate-tier",
-    )?
-    .trim();
-    (!tier.is_empty() && tier != "none").then(|| tier.to_owned())
-}
-
 /// The buttons of the player: one per hoster and language. The generic "Anbieter" entry is
 /// not a hoster.
 fn parse_links(html: &str) -> Vec<HosterLink> {
@@ -883,15 +912,6 @@ mod tests {
     }
 
     #[test]
-    fn episode_page_names_the_check_before_its_hoster_links() {
-        let html = include_str!("../fixtures/aniworld_episode.html");
-        assert_eq!(gate_tier(html).as_deref(), Some("turnstile_altcha"));
-        let open = r#"<div id="episode-redirect-gate-root" data-redirect-gate-tier="none"></div>"#;
-        assert_eq!(gate_tier(open), None);
-        assert_eq!(gate_tier("<html></html>"), None);
-    }
-
-    #[test]
     fn pages_tell_who_is_logged_in() {
         let login_page = include_str!("../fixtures/aniworld_login.html");
         assert_eq!(is_logged_in(login_page), Some(false));
@@ -928,20 +948,81 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_token_is_no_login() {
+    fn the_token_is_kept_for_links_to_hosters_and_no_page_else() {
+        use reqwest::cookie::CookieStore;
         let site = AniWorld::new(crate::http_client().unwrap());
         site.set_login(Some(SiteLogin::default()));
-        assert!(!site.login().set);
+        assert_eq!(site.token(), None);
         let login = SiteLogin {
-            token: "token".into(),
+            token: "kept-for-links".into(),
         };
         site.set_login(Some(login));
-        assert!(site.login().set);
+        assert_eq!(site.token().as_deref(), Some("kept-for-links"));
+        // The cookies every page shares do not carry it.
+        let shared = crate::JAR.cookies(&reqwest::Url::parse("https://aniworld.to/").unwrap());
+        let shared = shared.map(|value| value.to_str().unwrap().to_owned());
+        assert!(!shared.unwrap_or_default().contains("kept-for-links"));
         site.set_login(None);
-        assert!(!site.login().set);
+        assert_eq!(site.token(), None);
     }
 
-    /// Checks a real token, then fetches a hoster link through the site with it:
+    #[test]
+    fn a_link_to_a_hoster_answers_with_the_hoster_the_check_or_its_end() {
+        let to = |status, location: Option<&str>, body| player_answer(status, location, body);
+        assert_eq!(
+            to(302, Some("https://voe.sx/e/abc123"), "").unwrap(),
+            "https://voe.sx/e/abc123"
+        );
+        // Sent back to the site instead of on to a hoster.
+        for back in ["https://aniworld.to/", "/", "https://www.aniworld.to/login"] {
+            assert!(
+                matches!(to(302, Some(back), ""), Err(SiteError::Gate)),
+                "{back}"
+            );
+        }
+        let handoff = "<script>window.parent.postMessage({type: 'frameBridge', handoff: true})";
+        assert!(matches!(to(200, None, handoff), Err(SiteError::Gate)));
+        assert!(matches!(to(410, None, ""), Err(SiteError::Expired)));
+        assert!(matches!(
+            to(200, None, "<html></html>"),
+            Err(SiteError::Layout(_))
+        ));
+        assert!(matches!(
+            to(302, Some("javascript:alert(1)"), ""),
+            Err(SiteError::Layout(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn only_aniworld_s_own_links_are_asked_for() {
+        let site = AniWorld::new(crate::http_client().unwrap());
+        let link = |url: &str| HosterLink {
+            language: Language::GermanDub,
+            hoster: "voe".into(),
+            url: url.into(),
+        };
+        // No request: the link is the hoster already.
+        for url in [
+            "https://voe.sx/e/abc",
+            "http://aniworld.to/r?t=x",
+            "not a link",
+        ] {
+            assert_eq!(site.player(&link(url)).await.unwrap(), url);
+        }
+    }
+
+    #[test]
+    fn links_to_hosters_come_at_least_the_pause_apart() {
+        let pause = Duration::from_secs(3);
+        let start = Instant::now();
+        assert_eq!(wait_before(start, start, pause), pause);
+        let later = start + Duration::from_secs(1);
+        assert_eq!(wait_before(start, later, pause), Duration::from_secs(2));
+        let much_later = start + Duration::from_secs(10);
+        assert_eq!(wait_before(start, much_later, pause), Duration::ZERO);
+    }
+
+    /// Checks a real token, then asks for a link to a hoster with it:
     /// `KURA_TEST_ANIWORLD_TOKEN=… cargo test -p kura-sites aniworld_token -- --ignored
     /// --nocapture`.
     #[tokio::test]
@@ -950,8 +1031,7 @@ mod tests {
         let Ok(token) = std::env::var("KURA_TEST_ANIWORLD_TOKEN") else {
             panic!("set KURA_TEST_ANIWORLD_TOKEN to the remember_token of an account");
         };
-        let http = crate::http_client().unwrap();
-        let site = AniWorld::new(http.clone());
+        let site = AniWorld::new(crate::http_client().unwrap());
         let login = SiteLogin {
             token: SiteLogin::normalize(&token),
         };
@@ -964,23 +1044,9 @@ mod tests {
             number: 1,
         };
         let links = site.links(&episode).await.unwrap();
-        assert!(!links.is_empty());
-        assert!(!site.login().rejected, "AniWorld did not take the token");
-        assert_eq!(
-            *site.gate.lock().unwrap(),
-            None,
-            "AniWorld still asks for its check"
-        );
-        // The hoster link now leads past the site.
         let voe = links.iter().find(|link| link.hoster == "voe").unwrap();
-        let answer = http.get(&voe.url).send().await.unwrap();
-        let landed = answer.url().clone();
-        let body = answer.text().await.unwrap();
-        assert!(
-            !body.contains("frameBridge"),
-            "the link still hands off to the captcha"
-        );
-        println!("{} -> {landed}", voe.url);
+        let hoster = site.player(voe).await.unwrap();
+        println!("{} -> {hoster}", voe.url);
     }
 
     #[test]
@@ -1133,5 +1199,19 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(moved[0].slug, "frieren-beyond-journeys-end");
+        // AniWorld switches its check on and off: its link to a hoster leads to the hoster or
+        // to the check, never anywhere else.
+        let episode = EpisodeId {
+            site: SiteId::AniWorld,
+            slug: "one-piece".into(),
+            season: 1,
+            number: 1,
+        };
+        let links = site.links(&episode).await.unwrap();
+        match site.player(&links[0]).await {
+            Ok(hoster) => assert!(!hoster.contains("aniworld.to"), "{hoster}"),
+            Err(SiteError::Gate) => println!("AniWorld shows its check right now"),
+            Err(err) => panic!("{err}"),
+        }
     }
 }
