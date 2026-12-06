@@ -3,12 +3,16 @@
 //! Hosters know nothing about sites. Each module reads its hoster's player page with pure
 //! functions, which the tests run against saved markup in `fixtures/`.
 
+mod doodstream;
+mod filemoon;
 mod vidmoly;
 mod voe;
 
 use async_trait::async_trait;
 use kura_domain::Stream;
 
+pub use doodstream::Doodstream;
+pub use filemoon::Filemoon;
 pub use vidmoly::Vidmoly;
 pub use voe::Voe;
 
@@ -29,6 +33,10 @@ pub enum HosterError {
     /// browser gets past it; asking again does not help.
     #[error("{SITE_GATE}")]
     SiteGate,
+    /// The hoster showed a captcha or a Cloudflare check instead of its player. Kura does not
+    /// get around it; the next hoster is tried.
+    #[error("{0} asks for a captcha before its stream")]
+    Captcha(&'static str),
     /// The link answered 410 Gone: AniWorld's links to a hoster expire after a while, and the
     /// episode page hands out a fresh one.
     #[error("the link expired (410 Gone)")]
@@ -44,7 +52,11 @@ impl HosterError {
     pub fn is_temporary(&self) -> bool {
         !matches!(
             self,
-            Self::NoStream(_) | Self::Blocked(_) | Self::SiteGate | Self::Expired
+            Self::NoStream(_)
+                | Self::Blocked(_)
+                | Self::SiteGate
+                | Self::Expired
+                | Self::Captcha(_)
         )
     }
 
@@ -71,24 +83,45 @@ pub fn all(http: &reqwest::Client) -> Vec<Box<dyn Hoster>> {
     vec![
         Box::new(Voe::new(http.clone())),
         Box::new(Vidmoly::new(http.clone())),
+        Box::new(Filemoon::new(http.clone())),
+        Box::new(Doodstream::new(http.clone())),
     ]
 }
 
 async fn get(http: &reqwest::Client, url: &str) -> Result<String> {
+    Ok(fetch(http, url, None).await?.0)
+}
+
+/// A page and the address it ended at after redirects, asked for with `Referer` when given.
+async fn fetch(
+    http: &reqwest::Client,
+    url: &str,
+    referer: Option<&str>,
+) -> Result<(String, reqwest::Url)> {
     // Names and redirects are checked by the client; an address in the link is checked here.
     let parsed = reqwest::Url::parse(url).map_err(|_| kura_sites::guard::Blocked(url.into()))?;
     if !kura_sites::guard::allowed(&parsed) {
         return Err(kura_sites::guard::Blocked(url.to_owned()).into());
     }
-    let answer = http.get(parsed).send().await?;
+    let mut request = http.get(parsed);
+    if let Some(referer) = referer {
+        request = request.header(reqwest::header::REFERER, referer);
+    }
+    let answer = request.send().await?;
     if !answer.status().is_success() {
         return Err(status_error(answer.status()));
     }
+    let at = answer.url().clone();
     let html = answer.text().await?;
     if is_site_gate(&html) {
         return Err(HosterError::SiteGate);
     }
-    Ok(html)
+    Ok((html, at))
+}
+
+/// `https://host/` of an address, as a `Referer` the hoster's own pages would send.
+fn origin(url: &reqwest::Url) -> String {
+    format!("{}/", url.origin().ascii_serialization())
 }
 
 fn status_error(status: reqwest::StatusCode) -> HosterError {

@@ -596,7 +596,9 @@ impl Default for Settings {
                 Language::EnglishSub,
             ],
             // Only hosters Kura can extract from; others would just be skipped.
-            hosters: ["voe", "vidmoly"].map(String::from).to_vec(),
+            hosters: ["voe", "vidmoly", "filemoon", "doodstream"]
+                .map(String::from)
+                .to_vec(),
             output_format: OutputFormat::Mkv,
             naming_template: None,
             libraries: Vec::new(),
