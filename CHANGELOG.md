@@ -4,6 +4,16 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-06
+
+Two more providers to download from.
+
+### Added
+
+- **Filemoon.** Kura reads the sources from Filemoon's player, from its newer API (whose answer carries its own key) or from the packed script of older player pages, also when a Filemoon page hands over to a player on another address, and takes the highest quality.
+- **Doodstream** (also under its other addresses, such as `myvidplay.com`). When Doodstream shows a captcha or a Cloudflare check instead of its player, Kura says so and goes on to the next provider; it does not get around the check.
+- New installations try VOE, Vidmoly, Filemoon and Doodstream in this order. Saved settings keep their order: add Filemoon and Doodstream under *Settings → Downloads → Provider fallback order*.
+
 ## [1.5.7] - 2026-12-04
 
 AniWorld still showed its captcha check after many requests, also with the login saved. Kura now asks AniWorld much less, and waits out the check on its own.
@@ -437,7 +447,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.5.7...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/Koxility/kura/compare/v1.5.7...v1.6.0
 [1.5.7]: https://github.com/Koxility/kura/compare/v1.5.6...v1.5.7
 [1.5.6]: https://github.com/Koxility/kura/compare/v1.5.5...v1.5.6
 [1.5.5]: https://github.com/Koxility/kura/compare/v1.5.4...v1.5.5

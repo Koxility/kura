@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head><title>Lantern Road 01 - DoodStream</title></head>
+<body>
+<div class="video-js" id="video_player"></div>
+<script>
+  $(function () {
+    var vid = document.getElementById("video_player");
+    $.get('/pass_md5/12345-67-89-1733000000-abcdef/xyz987', function (data) {
+      dsplayer.src({ src: data + makePlay(), type: "video/mp4" });
+    });
+  });
+  function makePlay() {
+    for (var a = "", t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", n = t.length, o = 0; 10 > o; o++) a += t.charAt(Math.floor(Math.random() * n));
+    return a + "?token=xyz987&expiry=" + Date.now();
+  }
+</script>
+</body>
+</html>

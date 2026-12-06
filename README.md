@@ -27,7 +27,7 @@ Kura (蔵, "storehouse") is a self-hosted web app. You browse AniWorld and Serie
 
 **Download** — reliable, several at a time.
 
-- Language and provider per download, or Kura's fallback through your preferred order (German dub, German sub, English sub; VOE, Vidmoly).
+- Language and provider per download, or Kura's fallback through your preferred order (German dub, German sub, English sub; VOE, Vidmoly, Filemoon, Doodstream).
 - A queue with live progress, one entry per title ("2 of 4 episodes downloaded"), filters, search and sort.
 - mkv or mp4, copied by ffmpeg without re-encoding.
 

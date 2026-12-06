@@ -450,8 +450,13 @@ export const hosterLabel = (hoster: string | null, defaults?: Defaults | null) =
 
 // shortcut: mirrors the hosters the server can extract from; serve the list from the API
 // once hosters change more often than this file.
-export const supportedHosters = ["voe", "vidmoly"];
-export const hosterNames: Record<string, string> = { voe: "VOE", vidmoly: "Vidmoly" };
+export const supportedHosters = ["voe", "vidmoly", "filemoon", "doodstream"];
+export const hosterNames: Record<string, string> = {
+  voe: "VOE",
+  vidmoly: "Vidmoly",
+  filemoon: "Filemoon",
+  doodstream: "Doodstream",
+};
 
 export const seasonName = (season: number) => (season === 0 ? "Films" : `Season ${season}`);
 

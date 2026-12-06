@@ -16,8 +16,11 @@ kura-sites.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 reqwest.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+getrandom = "0.4.3"
 thiserror.workspace = true
+aes-gcm = "0.10"
 
 [dev-dependencies]
 tokio.workspace = true
