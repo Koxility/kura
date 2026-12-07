@@ -3,7 +3,7 @@
 //! so Jellyfin is not asked again and again while a season comes in.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, PoisonError},
     time::Duration,
@@ -203,6 +203,193 @@ fn authorization(jellyfin: &Jellyfin) -> String {
         env!("CARGO_PKG_VERSION"),
         jellyfin.api_key.trim()
     )
+}
+
+// For the Seerr API: logins, what a user may see and what they watched.
+
+/// A Jellyfin user whose name and password Jellyfin accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct JellyfinUser {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Authenticated {
+    user: JellyfinUser,
+    #[serde(default)]
+    access_token: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Items {
+    #[serde(default)]
+    items: Vec<Item>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Item {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    series_id: Option<String>,
+    #[serde(default)]
+    parent_index_number: Option<u32>,
+    #[serde(default)]
+    provider_ids: HashMap<String, String>,
+}
+
+/// The series a Jellyfin user can see, by TMDB ID.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Shelf {
+    /// TMDB ID to Jellyfin's item ID.
+    pub by_tmdb: HashMap<i64, String>,
+    /// Jellyfin's item ID to TMDB ID.
+    pub by_item: HashMap<String, i64>,
+}
+
+/// Asks Jellyfin whether the name and password are right. `None` when Jellyfin says no.
+/// The Jellyfin session this opens is ended at once: Kura only wanted the answer.
+pub(crate) async fn authenticate(
+    jellyfin: &Jellyfin,
+    name: &str,
+    password: &str,
+) -> Result<Option<JellyfinUser>> {
+    check(jellyfin)?;
+    let device = format!(
+        "MediaBrowser Client=\"Kura\", Device=\"Kura\", DeviceId=\"kura-seerr\", Version=\"{}\"",
+        env!("CARGO_PKG_VERSION")
+    );
+    let answer = client()?
+        .post(format!("{}/Users/AuthenticateByName", base(jellyfin)))
+        .header("Authorization", &device)
+        .json(&serde_json::json!({ "Username": name, "Pw": password }))
+        .send()
+        .await
+        .map_err(failed)?;
+    if matches!(answer.status().as_u16(), 400 | 401 | 403) {
+        return Ok(None);
+    }
+    let answer: Authenticated = answer
+        .error_for_status()
+        .map_err(failed)?
+        .json()
+        .await
+        .map_err(|_| CoreError::Jellyfin("the server did not answer like Jellyfin".into()))?;
+    if !answer.access_token.is_empty() {
+        let logout = client()?
+            .post(format!("{}/Sessions/Logout", base(jellyfin)))
+            .header(
+                "Authorization",
+                format!("{device}, Token=\"{}\"", answer.access_token),
+            )
+            .send()
+            .await;
+        if let Err(err) = logout {
+            tracing::debug!("could not end the Jellyfin session of a Seerr login: {err}");
+        }
+    }
+    Ok(Some(answer.user))
+}
+
+/// The series `user` can see in Jellyfin that have a TMDB ID.
+pub(crate) async fn shelf(jellyfin: &Jellyfin, user: &str) -> Result<Shelf> {
+    let items = items(
+        jellyfin,
+        &[
+            ("userId", user),
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "Series"),
+            ("Fields", "ProviderIds"),
+            ("EnableImages", "false"),
+            ("EnableUserData", "false"),
+        ],
+    )
+    .await?;
+    let mut shelf = Shelf::default();
+    for item in items {
+        let tmdb = item
+            .provider_ids
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("tmdb"))
+            .and_then(|(_, id)| id.trim().parse::<i64>().ok());
+        if let Some(tmdb) = tmdb {
+            shelf.by_tmdb.entry(tmdb).or_insert_with(|| item.id.clone());
+            shelf.by_item.insert(item.id, tmdb);
+        }
+    }
+    Ok(shelf)
+}
+
+/// Jellyfin's item IDs of the series `user` watched episodes of, the most recent first.
+pub(crate) async fn watched_series(jellyfin: &Jellyfin, user: &str) -> Result<Vec<String>> {
+    let items = items(
+        jellyfin,
+        &[
+            ("userId", user),
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "Episode"),
+            ("Filters", "IsPlayed"),
+            ("SortBy", "DatePlayed"),
+            ("SortOrder", "Descending"),
+            ("Limit", "500"),
+            ("EnableImages", "false"),
+        ],
+    )
+    .await?;
+    let mut series: Vec<String> = Vec::new();
+    for id in items.into_iter().filter_map(|item| item.series_id) {
+        if !series.contains(&id) {
+            series.push(id);
+        }
+    }
+    Ok(series)
+}
+
+/// How many episodes of each season of a series `user` can see in Jellyfin.
+pub(crate) async fn episodes_per_season(
+    jellyfin: &Jellyfin,
+    user: &str,
+    series: &str,
+) -> Result<HashMap<u32, u32>> {
+    let items = items(
+        jellyfin,
+        &[
+            ("userId", user),
+            ("ParentId", series),
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "Episode"),
+            ("EnableImages", "false"),
+            ("EnableUserData", "false"),
+        ],
+    )
+    .await?;
+    let mut seasons = HashMap::new();
+    for season in items.iter().filter_map(|item| item.parent_index_number) {
+        *seasons.entry(season).or_insert(0) += 1;
+    }
+    Ok(seasons)
+}
+
+async fn items(jellyfin: &Jellyfin, query: &[(&str, &str)]) -> Result<Vec<Item>> {
+    check(jellyfin)?;
+    let answer = client()?
+        .get(format!("{}/Items", base(jellyfin)))
+        .header("Authorization", authorization(jellyfin))
+        .query(query)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(failed)?;
+    let items: Items = answer
+        .json()
+        .await
+        .map_err(|_| CoreError::Jellyfin("the server did not answer like Jellyfin".into()))?;
+    Ok(items.items)
 }
 
 /// What went wrong, in fixed words: what a server at the address wrote is not passed on, so

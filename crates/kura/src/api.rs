@@ -106,6 +106,24 @@ fn router(core: Arc<Core>) -> Router {
         .route("/requests/{id}/cancel", post(cancel_request))
         .route("/requests/{id}/accept", post(accept_request))
         .route("/requests/{id}/reject", post(reject_request))
+        .route("/requests/{id}/match", post(match_request))
+        .route("/requests/{id}/picked", put(set_request_picked))
+        // The Seerr API for Pelagica; `/search` serves both.
+        .route("/auth/jellyfin", post(seerr::login))
+        .route("/auth/logout", post(seerr::logout))
+        .route("/auth/me", get(seerr::me))
+        .route("/discover/trending", get(seerr::trending))
+        .route("/discover/tv", get(seerr::discover_tv))
+        .route("/discover/movies", get(seerr::discover_movies))
+        .route("/tv/{id}", get(seerr::tv))
+        .route("/tv/{id}/recommendations", get(seerr::tv_recommendations))
+        .route("/movie/{id}", get(seerr::movie))
+        .route(
+            "/movie/{id}/recommendations",
+            get(seerr::movie_recommendations),
+        )
+        .route("/person/{id}/combined_credits", get(seerr::person_credits))
+        .route("/request", post(seerr::request))
         .route("/events", get(events))
         .route("/settings", get(settings).put(save_settings))
         .route("/autosync", get(sync_status))
@@ -116,6 +134,7 @@ fn router(core: Arc<Core>) -> Router {
         .route("/library/{root}", get(browse))
         .route("/admin/ip", get(public_ip))
         .route("/admin/jellyfin/test", post(test_jellyfin))
+        .route("/admin/tmdb/test", post(test_tmdb))
         .route(
             "/admin/aniworld/token",
             put(set_aniworld_token).delete(remove_aniworld_token),
@@ -140,6 +159,8 @@ fn router(core: Arc<Core>) -> Router {
     };
     Router::new()
         .nest("/api/v1", api)
+        // Where Pelagica links a title on its Seerr server to.
+        .route("/tv/{id}", get(seerr::title_link))
         .fallback(asset)
         .with_state(core)
         // Leaves the event stream alone: its default predicate skips `text/event-stream`.
@@ -210,7 +231,8 @@ impl From<CoreError> for ApiError {
             CoreError::MailNotSetUp => StatusCode::SERVICE_UNAVAILABLE,
             CoreError::Conflict(_) => StatusCode::CONFLICT,
             CoreError::Mail(_) => StatusCode::BAD_GATEWAY,
-            CoreError::Jellyfin(_) => StatusCode::BAD_GATEWAY,
+            CoreError::Jellyfin(_) | CoreError::Tmdb(_) => StatusCode::BAD_GATEWAY,
+            CoreError::SeerrOff => StatusCode::SERVICE_UNAVAILABLE,
             // The site did not answer or changed its pages.
             CoreError::Site(_) => StatusCode::BAD_GATEWAY,
             CoreError::Store(_) | CoreError::Http(_) | CoreError::Hashing(_) => {
@@ -982,17 +1004,35 @@ async fn delete_user(
 
 #[derive(Deserialize)]
 struct SearchQuery {
-    q: String,
+    /// Kura's search.
+    q: Option<String>,
     /// Leave out to search every site.
     site: Option<SiteId>,
+    /// Seerr's search, from Pelagica.
+    query: Option<String>,
+    page: Option<u32>,
 }
 
+/// Kura's search with `q`; Seerr's, for Pelagica, with `query`.
 async fn search(
     State(core): App,
-    _: Session,
+    method: Method,
+    headers: HeaderMap,
     Query(query): Query<SearchQuery>,
-) -> ApiResult<Json<Vec<SeriesSummary>>> {
-    Ok(Json(core.search(&query.q, query.site).await?))
+) -> ApiResult<Response> {
+    match (query.q, query.query) {
+        (Some(q), _) => {
+            let denied = || error(StatusCode::UNAUTHORIZED, "log in first");
+            caller(&core, &method, &headers)?.ok_or_else(denied)?;
+            Ok(Json(core.search(&q, query.site).await?).into_response())
+        }
+        (None, Some(text)) => {
+            let who = seerr::seerr_caller(&core, &method, &headers)?;
+            let found = core.seerr_search(&who, &text, query.page.unwrap_or(1));
+            Ok(Json(found.await?).into_response())
+        }
+        (None, None) => Err(error(StatusCode::BAD_REQUEST, "search for what?")),
+    }
 }
 
 async fn popular(
@@ -1247,6 +1287,35 @@ async fn accept_request(
     ))
 }
 
+#[derive(Deserialize)]
+struct MatchForm {
+    site: SiteId,
+    slug: String,
+}
+
+/// Names the series of a request from Pelagica that Kura did not find on a site, or found
+/// as the wrong one.
+async fn match_request(
+    State(core): App,
+    _: Admin,
+    Path(id): Path<i64>,
+    Json(form): Json<MatchForm>,
+) -> ApiResult<StatusCode> {
+    core.match_request(id, form.site, form.slug.trim()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Changes what an open request asks for, before it is accepted.
+async fn set_request_picked(
+    State(core): App,
+    _: Admin,
+    Path(id): Path<i64>,
+    Json(picked): Json<Picked>,
+) -> ApiResult<StatusCode> {
+    core.set_request_picked(id, &picked)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn reject_request(State(core): App, _: Admin, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     core.reject_request(id)?;
     Ok(StatusCode::NO_CONTENT)
@@ -1283,6 +1352,8 @@ fn settings_view(settings: &Settings) -> ApiResult<Value> {
     view["jellyfin"]["api_key"] = json!("");
     view["jellyfin"]["api_key_set"] = json!(!settings.jellyfin.api_key.trim().is_empty());
     view["aniworld"] = json!({ "token_set": settings.aniworld.enabled() });
+    view["seerr"]["tmdb_key"] = json!("");
+    view["seerr"]["tmdb_key_set"] = json!(!settings.seerr.tmdb_key.trim().is_empty());
     view["naming_template_default"] = json!(kura_core::default_template());
     Ok(view)
 }
@@ -1377,6 +1448,18 @@ async fn test_jellyfin(
     ))
 }
 
+#[derive(Deserialize)]
+struct TmdbKey {
+    #[serde(default)]
+    tmdb_key: String,
+}
+
+/// Checks a TMDB key; an empty one checks the stored key.
+async fn test_tmdb(State(core): App, _: Admin, Json(form): Json<TmdbKey>) -> ApiResult<StatusCode> {
+    core.test_tmdb(&form.tmdb_key).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// The `remember_token` cookie of the admin's own AniWorld account.
 #[derive(Deserialize)]
 struct AniWorldToken {
@@ -1443,6 +1526,8 @@ async fn asset(uri: Uri, headers: HeaderMap) -> Response {
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
+
+mod seerr;
 
 #[cfg(test)]
 mod tests;

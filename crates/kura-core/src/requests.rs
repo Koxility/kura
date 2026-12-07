@@ -39,6 +39,8 @@ impl Core {
             hoster: choices.hoster.as_deref(),
             imdb_id: choices.imdb_id.as_deref(),
             now: now(),
+            tmdb_id: None,
+            matched: true,
         })?;
         let _ = self.events.send(Event::RequestsChanged);
         Ok(id)
@@ -52,6 +54,15 @@ impl Core {
     /// Queues what the request asks for and returns how many episodes were new. The download
     /// goes to the site's default library, else the main library.
     pub async fn accept_request(&self, id: i64, admin_id: i64) -> Result<usize> {
+        let unmatched = self
+            .store
+            .request(id)?
+            .is_some_and(|request| !request.matched);
+        if unmatched {
+            return Err(CoreError::Invalid(
+                "this title was not found on a site; assign a series to the request first",
+            ));
+        }
         let request = self
             .store
             .decide_request(id, RequestState::Accepted, now())?;
@@ -74,6 +85,25 @@ impl Core {
         };
         let _ = self.events.send(Event::RequestsChanged);
         Ok(queued)
+    }
+
+    /// Changes what an open request asks for before it is accepted: the sites often split a
+    /// series into other seasons than TMDB, which requests from Pelagica name.
+    pub fn set_request_picked(&self, id: i64, picked: &Picked) -> Result<()> {
+        if !picked.all && picked.seasons.is_empty() && picked.episodes.is_empty() {
+            return Err(CoreError::Invalid("nothing was selected"));
+        }
+        let (seasons, episodes) = check_picked(picked.seasons.clone(), picked.episodes.clone())?;
+        let picked = Picked {
+            all: picked.all,
+            seasons: if picked.all { Vec::new() } else { seasons },
+            episodes: if picked.all { Vec::new() } else { episodes },
+        };
+        if !self.store.set_request_picked(id, &picked)? {
+            return Err(CoreError::Invalid("this request was already decided"));
+        }
+        let _ = self.events.send(Event::RequestsChanged);
+        Ok(())
     }
 
     /// Withdraws one of `user_id`'s own requests while it is still open.

@@ -252,6 +252,18 @@ pub struct Request {
     pub state: RequestState,
     /// Unix seconds.
     pub created_at: i64,
+    /// The TMDB ID of the series, for a request sent from Pelagica (Kura's Seerr API).
+    #[serde(default)]
+    pub tmdb_id: Option<i64>,
+    /// Whether the request names a series on a site. A request from Pelagica whose title
+    /// Kura did not find on AniWorld or SerienStream is not: its `site` and `slug` mean
+    /// nothing until an admin assigns a series.
+    #[serde(default = "yes")]
+    pub matched: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// An IMDb ID as Kura uses it in folder names: `tt` and 7 to 10 digits, or `none`.
@@ -434,6 +446,36 @@ pub struct Settings {
     pub aniworld: SiteLogin,
     /// How text stays readable over an ASCII background, for every account.
     pub backdrop: Backdrop,
+    /// Kura's Seerr API, for Jellyfin front ends such as Pelagica.
+    pub seerr: Seerr,
+}
+
+/// Kura answering as a Seerr server, so Pelagica can show and request titles. Titles come
+/// from TMDB; Kura looks for them on the sites only once someone requests one. Needs
+/// Jellyfin, which checks the logins and tells what is already there and what was watched.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Seerr {
+    pub enabled: bool,
+    /// A TMDB API key (v3) or read access token (v4). Never sent to the browser.
+    pub tmdb_key: String,
+}
+
+impl Seerr {
+    /// Whether the Seerr API answers: switched on and with a TMDB key.
+    pub fn ready(&self) -> bool {
+        self.enabled && !self.tmdb_key.trim().is_empty()
+    }
+}
+
+/// Never shows the key, so the settings can be logged.
+impl std::fmt::Debug for Seerr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Seerr")
+            .field("enabled", &self.enabled)
+            .field("tmdb_key", &if self.tmdb_key.is_empty() { "" } else { "…" })
+            .finish()
+    }
 }
 
 /// How the web app keeps text readable while an ASCII background runs.
@@ -607,6 +649,7 @@ impl Default for Settings {
             jellyfin: Jellyfin::default(),
             aniworld: SiteLogin::default(),
             backdrop: Backdrop::default(),
+            seerr: Seerr::default(),
         }
     }
 }

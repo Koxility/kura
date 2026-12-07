@@ -173,6 +173,28 @@ const PASTED_LINK: &str = "
 ALTER TABLE jobs ADD COLUMN link TEXT;
 ";
 
+/// 1.7.0: Kura as a Seerr server for Pelagica. Accounts linked to a Jellyfin user, their
+/// Pelagica sessions (apart from the web app's, so they only reach the Seerr API), requests
+/// that name a TMDB title, and which series a TMDB title is on the sites.
+const SEERR: &str = "
+ALTER TABLE users ADD COLUMN jellyfin_id TEXT;
+CREATE UNIQUE INDEX users_jellyfin_id ON users (jellyfin_id);
+ALTER TABLE requests ADD COLUMN tmdb_id INTEGER;
+ALTER TABLE requests ADD COLUMN matched INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE seerr_sessions (
+    token_hash       TEXT PRIMARY KEY,
+    user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    jellyfin_user_id TEXT NOT NULL,
+    expires_at       INTEGER NOT NULL
+);
+CREATE TABLE tmdb_titles (
+    tmdb_id    INTEGER PRIMARY KEY,
+    site       TEXT NOT NULL,
+    slug       TEXT NOT NULL,
+    matched_at INTEGER NOT NULL
+);
+";
+
 /// What became of an invite link that someone used to create an account.
 #[derive(Debug, PartialEq)]
 pub enum Redeemed {
@@ -200,7 +222,7 @@ const JOB_COLUMNS: &str = "id, site, slug, season, episode, series_title, state,
      language, hoster, dir, hidden, queued_at, imdb_id, started_at, replaces";
 
 const REQUEST_COLUMNS: &str = "r.id, r.user_id, u.name, r.site, r.slug, r.series_title, r.picked, \
-     r.language, r.hoster, r.imdb_id, r.state, r.created_at";
+     r.language, r.hoster, r.imdb_id, r.state, r.created_at, r.tmdb_id, r.matched";
 
 /// A request as a user sends it.
 pub struct NewRequest<'a> {
@@ -214,6 +236,19 @@ pub struct NewRequest<'a> {
     pub imdb_id: Option<&'a str>,
     /// Unix seconds.
     pub now: i64,
+    /// The TMDB title a request from Pelagica names.
+    pub tmdb_id: Option<i64>,
+    /// `false` for a request from Pelagica whose title is on no site; `site` and `slug` are
+    /// then placeholders.
+    pub matched: bool,
+}
+
+/// A series on a site that a TMDB title was found as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TmdbTitle {
+    pub tmdb_id: i64,
+    pub site: SiteId,
+    pub slug: String,
 }
 
 /// An episode to queue, with what the user chose for it.
@@ -279,6 +314,7 @@ impl Store {
             M::up(AUTO_SYNC_STATE),
             M::up(AUTO_SYNC_REPORT),
             M::up(PASTED_LINK),
+            M::up(SEERR),
         ])
         .to_latest(&mut conn)?;
         Ok(Self {
@@ -833,6 +869,127 @@ impl Store {
         Ok(())
     }
 
+    // Jellyfin users and their Pelagica sessions
+
+    /// The account linked to a Jellyfin user.
+    pub fn user_by_jellyfin_id(&self, jellyfin_id: &str) -> Result<Option<User>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, name, role FROM users WHERE jellyfin_id = ?1",
+                [jellyfin_id],
+                user,
+            )
+            .optional()?)
+    }
+
+    /// Links an account with this name to the Jellyfin user, unless it is linked to another
+    /// one. Returns the account, or `None` when there is none to link.
+    pub fn link_jellyfin_by_name(&self, name: &str, jellyfin_id: &str) -> Result<Option<User>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "UPDATE users SET jellyfin_id = ?2
+                 WHERE name = ?1 AND (jellyfin_id IS NULL OR jellyfin_id = ?2)
+                 RETURNING id, name, role",
+                params![name, jellyfin_id],
+                user,
+            )
+            .optional()?)
+    }
+
+    /// Creates an account for a Jellyfin user. `None` when the name is taken.
+    pub fn create_jellyfin_user(
+        &self,
+        name: &str,
+        password_hash: &str,
+        jellyfin_id: &str,
+    ) -> Result<Option<User>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "INSERT INTO users (name, password_hash, role, jellyfin_id)
+                 VALUES (?1, ?2, 'user', ?3)
+                 ON CONFLICT DO NOTHING RETURNING id, name, role",
+                params![name, password_hash, jellyfin_id],
+                user,
+            )
+            .optional()?)
+    }
+
+    pub fn create_seerr_session(
+        &self,
+        token_hash: &str,
+        user_id: i64,
+        jellyfin_user_id: &str,
+        now: i64,
+        ttl: i64,
+    ) -> Result<()> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM seerr_sessions WHERE expires_at <= ?1", [now])?;
+        conn.execute(
+            "INSERT INTO seerr_sessions (token_hash, user_id, jellyfin_user_id, expires_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![token_hash, user_id, jellyfin_user_id, now + ttl],
+        )?;
+        Ok(())
+    }
+
+    /// The account and the Jellyfin user ID of a Pelagica session that is still valid.
+    pub fn seerr_session(&self, token_hash: &str, now: i64) -> Result<Option<(User, String)>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT u.id, u.name, u.role, s.jellyfin_user_id
+                 FROM seerr_sessions s JOIN users u ON u.id = s.user_id
+                 WHERE s.token_hash = ?1 AND s.expires_at > ?2",
+                params![token_hash, now],
+                |row| Ok((user(row)?, row.get(3)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn delete_seerr_session(&self, token_hash: &str) -> Result<()> {
+        self.conn().execute(
+            "DELETE FROM seerr_sessions WHERE token_hash = ?1",
+            [token_hash],
+        )?;
+        Ok(())
+    }
+
+    // TMDB titles on the sites
+
+    pub fn tmdb_title(&self, tmdb_id: i64) -> Result<Option<TmdbTitle>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT tmdb_id, site, slug FROM tmdb_titles WHERE tmdb_id = ?1",
+                [tmdb_id],
+                tmdb_title,
+            )
+            .optional()?)
+    }
+
+    pub fn tmdb_titles(&self) -> Result<Vec<TmdbTitle>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT tmdb_id, site, slug FROM tmdb_titles")?;
+        let titles = stmt
+            .query_map([], tmdb_title)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(titles)
+    }
+
+    /// Remembers which series a TMDB title is, replacing an earlier match.
+    pub fn save_tmdb_title(&self, title: &TmdbTitle, now: i64) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO tmdb_titles (tmdb_id, site, slug, matched_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (tmdb_id) DO UPDATE
+                 SET site = excluded.site, slug = excluded.slug, matched_at = excluded.matched_at",
+            params![title.tmdb_id, title.site.as_str(), title.slug, now],
+        )?;
+        Ok(())
+    }
+
     // Settings
 
     /// The saved settings, or the defaults while nothing was saved yet.
@@ -918,8 +1075,8 @@ impl Store {
     pub fn create_request(&self, new: &NewRequest) -> Result<i64> {
         Ok(self.conn().query_row(
             "INSERT INTO requests (user_id, site, slug, series_title, picked, language, hoster,
-                                   imdb_id, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id",
+                                   imdb_id, created_at, tmdb_id, matched)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING id",
             params![
                 new.user_id,
                 new.site.as_str(),
@@ -929,7 +1086,9 @@ impl Store {
                 new.language.map(Language::as_str),
                 new.hoster,
                 new.imdb_id,
-                new.now
+                new.now,
+                new.tmdb_id,
+                new.matched
             ],
             |row| row.get(0),
         )?)
@@ -993,6 +1152,50 @@ impl Store {
             .execute("DELETE FROM requests WHERE state != 'open'", [])?)
     }
 
+    /// Names the series an open request is for: for a request from Pelagica whose title Kura
+    /// did not find, or found as the wrong one. Returns whether it was open.
+    pub fn match_request(
+        &self,
+        id: i64,
+        site: SiteId,
+        slug: &str,
+        series_title: &str,
+        imdb_id: Option<&str>,
+    ) -> Result<bool> {
+        let changed = self.conn().execute(
+            "UPDATE requests SET site = ?2, slug = ?3, series_title = ?4,
+                 imdb_id = coalesce(?5, imdb_id), matched = 1
+             WHERE id = ?1 AND state = 'open'",
+            params![id, site.as_str(), slug, series_title, imdb_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Replaces what an open request asks for, before an admin accepts it. Returns whether it
+    /// was open.
+    pub fn set_request_picked(&self, id: i64, picked: &Picked) -> Result<bool> {
+        let changed = self.conn().execute(
+            "UPDATE requests SET picked = ?2 WHERE id = ?1 AND state = 'open'",
+            params![id, serde_json::to_string(picked)?],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// One request.
+    pub fn request(&self, id: i64) -> Result<Option<Request>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {REQUEST_COLUMNS} FROM requests r JOIN users u ON u.id = r.user_id
+                     WHERE r.id = ?1"
+                ),
+                [id],
+                request,
+            )
+            .optional()?)
+    }
+
     /// Puts a request back to open, when accepting it failed half-way.
     pub fn reopen_request(&self, id: i64) -> Result<()> {
         self.conn().execute(
@@ -1027,6 +1230,10 @@ impl Store {
         )?;
         tx.execute(
             "UPDATE requests SET slug = ?3 WHERE site = ?1 AND slug = ?2",
+            params![site, from, to],
+        )?;
+        tx.execute(
+            "UPDATE tmdb_titles SET slug = ?3 WHERE site = ?1 AND slug = ?2",
             params![site, from, to],
         )?;
         tx.execute(
@@ -1322,6 +1529,14 @@ where
     }
 }
 
+fn tmdb_title(row: &Row) -> rusqlite::Result<TmdbTitle> {
+    Ok(TmdbTitle {
+        tmdb_id: row.get(0)?,
+        site: text(row, 1)?,
+        slug: row.get(2)?,
+    })
+}
+
 fn request(row: &Row) -> rusqlite::Result<Request> {
     let picked: String = row.get(6)?;
     let picked = serde_json::from_str(&picked)
@@ -1339,6 +1554,8 @@ fn request(row: &Row) -> rusqlite::Result<Request> {
         imdb_id: row.get(9)?,
         state: text(row, 10)?,
         created_at: row.get(11)?,
+        tmdb_id: row.get(12)?,
+        matched: row.get(13)?,
     })
 }
 
@@ -1779,6 +1996,130 @@ mod tests {
     }
 
     #[test]
+    fn jellyfin_users_link_to_their_account_by_name_once() {
+        let (store, admin) = store_with_admin();
+        // The account with the same name, in any case, is linked to the Jellyfin user.
+        let linked = store.link_jellyfin_by_name("ADMIN", "jf-1").unwrap();
+        assert_eq!(linked.map(|user| user.id), Some(admin.id));
+        assert_eq!(
+            store.user_by_jellyfin_id("jf-1").unwrap().map(|u| u.id),
+            Some(admin.id)
+        );
+        // Another Jellyfin user with that name does not take the account over.
+        assert_eq!(store.link_jellyfin_by_name("admin", "jf-2").unwrap(), None);
+        // A Jellyfin user without an account gets one, as a user; a name that is taken does not.
+        let mia = store
+            .create_jellyfin_user("mia", "x", "jf-3")
+            .unwrap()
+            .unwrap();
+        assert_eq!(mia.role, Role::User);
+        assert_eq!(
+            store.create_jellyfin_user("Mia", "x", "jf-4").unwrap(),
+            None
+        );
+        assert_eq!(
+            store.create_jellyfin_user("other", "x", "jf-3").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn pelagica_sessions_name_the_jellyfin_user_and_expire() {
+        let (store, admin) = store_with_admin();
+        store
+            .create_seerr_session("hash", admin.id, "jf-1", 100, 50)
+            .unwrap();
+        let (user, jellyfin) = store.seerr_session("hash", 120).unwrap().unwrap();
+        assert_eq!((user.id, jellyfin.as_str()), (admin.id, "jf-1"));
+        assert_eq!(store.seerr_session("hash", 150).unwrap(), None);
+        // They are no web app sessions.
+        assert_eq!(store.session_user("hash", 120).unwrap(), None);
+        store.delete_seerr_session("hash").unwrap();
+        assert_eq!(store.seerr_session("hash", 120).unwrap(), None);
+    }
+
+    #[test]
+    fn tmdb_titles_are_kept_and_follow_a_moved_series() {
+        let (store, _) = store_with_admin();
+        let title = |slug: &str| TmdbTitle {
+            tmdb_id: 209_867,
+            site: SiteId::AniWorld,
+            slug: slug.to_owned(),
+        };
+        store.save_tmdb_title(&title("frieren"), 1).unwrap();
+        store
+            .save_tmdb_title(&title("sousou-no-frieren"), 2)
+            .unwrap();
+        assert_eq!(
+            store.tmdb_title(209_867).unwrap(),
+            Some(title("sousou-no-frieren"))
+        );
+        store
+            .move_title(SiteId::AniWorld, "sousou-no-frieren", "frieren-2")
+            .unwrap();
+        assert_eq!(store.tmdb_titles().unwrap(), vec![title("frieren-2")]);
+        assert_eq!(store.tmdb_title(1).unwrap(), None);
+    }
+
+    #[test]
+    fn a_request_without_a_series_gets_one_while_it_is_open() {
+        let (store, admin) = store_with_admin();
+        let picked = Picked {
+            all: false,
+            seasons: vec![1],
+            episodes: Vec::new(),
+        };
+        let id = store
+            .create_request(&NewRequest {
+                user_id: admin.id,
+                site: SiteId::AniWorld,
+                slug: "",
+                series_title: "Dungeon Meshi",
+                picked: &picked,
+                language: None,
+                hoster: None,
+                imdb_id: Some("tt21621494"),
+                now: 1,
+                tmdb_id: Some(119_495),
+                matched: false,
+            })
+            .unwrap();
+        let open = store.request(id).unwrap().unwrap();
+        assert_eq!((open.tmdb_id, open.matched), (Some(119_495), false));
+
+        let all = Picked {
+            all: true,
+            ..Picked::default()
+        };
+        assert!(store.set_request_picked(id, &all).unwrap());
+        assert!(
+            store
+                .match_request(
+                    id,
+                    SiteId::AniWorld,
+                    "delicious-in-dungeon",
+                    "Delicious in Dungeon",
+                    None
+                )
+                .unwrap()
+        );
+        let matched = store.request(id).unwrap().unwrap();
+        assert!(matched.matched);
+        assert_eq!(matched.slug, "delicious-in-dungeon");
+        assert_eq!(matched.series_title, "Delicious in Dungeon");
+        assert_eq!(matched.imdb_id.as_deref(), Some("tt21621494"));
+        assert_eq!(matched.picked, all);
+
+        store.decide_request(id, RequestState::Rejected, 2).unwrap();
+        assert!(
+            !store
+                .match_request(id, SiteId::AniWorld, "x", "X", None)
+                .unwrap()
+        );
+        assert!(!store.set_request_picked(id, &picked).unwrap());
+    }
+
+    #[test]
     fn requests_are_listed_per_user_and_decided_once() {
         let (store, admin) = store_with_admin();
         let sam = store.create_user("sam", "x", Role::User).unwrap().unwrap();
@@ -1797,6 +2138,8 @@ mod tests {
             hoster: Some("voe"),
             imdb_id: Some("none"),
             now: 10,
+            tmdb_id: None,
+            matched: true,
         };
         let first = store.create_request(&new(sam.id)).unwrap();
         let second = store.create_request(&new(admin.id)).unwrap();

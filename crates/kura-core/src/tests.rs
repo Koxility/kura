@@ -1538,6 +1538,8 @@ async fn requests_and_selections_have_limits() {
         hoster: None,
         imdb_id: None,
         now: 0,
+        tmdb_id: None,
+        matched: true,
     });
     let old = old.unwrap();
     assert!(too_many(
@@ -2201,4 +2203,397 @@ async fn a_list_of_new_episodes_that_cannot_be_read_is_reported() {
     let error = report.error.unwrap();
     assert!(error.contains("new episodes"), "{error}");
     assert_eq!(report.checked, 0);
+}
+
+// The Seerr API for Pelagica
+
+/// A fake HTTP server: `answer` gets the method, the path with its query and the body, and
+/// returns the status and a JSON body.
+async fn fake_server(
+    answer: impl Fn(&str, &str, &str) -> (u16, String) + Send + Sync + 'static,
+) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let answer = Arc::new(answer);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let answer = answer.clone();
+            tokio::spawn(async move {
+                let mut data = Vec::new();
+                let mut buf = [0u8; 4096];
+                let (head, body) = loop {
+                    let read = socket.read(&mut buf).await.unwrap_or(0);
+                    data.extend_from_slice(&buf[..read]);
+                    let text = String::from_utf8_lossy(&data).into_owned();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let length = head
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())?
+                            })
+                            .unwrap_or(0);
+                        if body.len() >= length || read == 0 {
+                            break (head.to_owned(), body.to_owned());
+                        }
+                    }
+                    if read == 0 {
+                        break (text, String::new());
+                    }
+                };
+                let mut first = head.lines().next().unwrap_or_default().split(' ');
+                let method = first.next().unwrap_or_default().to_owned();
+                let path = first.next().unwrap_or_default().to_owned();
+                let (status, json) = answer(&method, &path, &body);
+                let response = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
+                    json.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    url
+}
+
+/// An anime as TMDB lists it.
+fn tmdb_anime(id: i64, name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "name": name, "original_name": name, "poster_path": format!("/{id}.jpg"),
+        "first_air_date": "2023-09-29", "genre_ids": [16, 10759], "origin_country": ["JP"],
+        "original_language": "ja", "popularity": 10.0 + id as f64 / 1000.0
+    })
+}
+
+fn tmdb_page(titles: &[serde_json::Value]) -> String {
+    serde_json::json!({ "page": 1, "total_pages": 1, "results": titles }).to_string()
+}
+
+/// TMDB: 100 is the fake site's series (by IMDb ID), 200 is on no site. Mia watched 300;
+/// TMDB recommends 301 (in Jellyfin), 100, a cartoon and 500 for it.
+fn fake_tmdb(method: &str, path: &str, _: &str) -> (u16, String) {
+    assert_eq!(method, "GET");
+    let route = path.split('?').next().unwrap_or_default();
+    let tv = |id: i64, name: &str, imdb: &str, seasons: serde_json::Value| {
+        let mut tv = tmdb_anime(id, name);
+        tv["genres"] = serde_json::json!([{ "id": 16, "name": "Animation" }]);
+        tv["seasons"] = seasons;
+        tv["overview"] = serde_json::json!(if path.contains("en-US") {
+            "In English."
+        } else {
+            ""
+        });
+        tv["external_ids"] = serde_json::json!({ "imdb_id": imdb });
+        tv["videos"] = serde_json::json!({ "results": [
+            { "key": "abc", "name": "Trailer", "site": "YouTube", "type": "Trailer", "size": 1080 }
+        ]});
+        (200, tv.to_string())
+    };
+    let seasons = serde_json::json!([
+        { "season_number": 0, "name": "Specials", "episode_count": 2 },
+        { "season_number": 1, "name": "Staffel 1", "episode_count": 3 },
+        { "season_number": 2, "name": "Staffel 2", "episode_count": 12 },
+    ]);
+    match route {
+        "/configuration" => (200, "{}".to_owned()),
+        "/tv/100" => tv(100, "Lantern Road", "tt0388629", seasons),
+        "/tv/200" => tv(200, "Nowhere Show", "tt9999999", seasons),
+        "/tv/301" => tv(301, "Watched Sequel", "tt1111111", seasons),
+        "/tv/300/recommendations" => {
+            let mut cartoon = tmdb_anime(400, "Cartoon");
+            cartoon["origin_country"] = serde_json::json!(["US"]);
+            cartoon["original_language"] = serde_json::json!("en");
+            let titles = [
+                tmdb_anime(301, "Watched Sequel"),
+                tmdb_anime(100, "Lantern Road"),
+                cartoon,
+                tmdb_anime(500, "Fresh"),
+            ];
+            (200, tmdb_page(&titles))
+        }
+        "/tv/100/recommendations" => (
+            200,
+            tmdb_page(&[tmdb_anime(500, "Fresh"), tmdb_anime(301, "Watched Sequel")]),
+        ),
+        "/search/tv" => (
+            200,
+            tmdb_page(&[
+                tmdb_anime(301, "Watched Sequel"),
+                tmdb_anime(100, "Lantern Road"),
+            ]),
+        ),
+        "/trending/tv/week" => (200, tmdb_page(&[tmdb_anime(600, "Trending")])),
+        "/discover/tv" => (
+            200,
+            tmdb_page(&[
+                tmdb_anime(700, "Popular"),
+                tmdb_anime(301, "Watched Sequel"),
+            ]),
+        ),
+        _ => (404, "{}".to_owned()),
+    }
+}
+
+/// Jellyfin: Mia (password `right`) sees two series and watched episodes of one.
+fn fake_jellyfin_users(method: &str, path: &str, body: &str) -> (u16, String) {
+    let json = |value: serde_json::Value| (200, value.to_string());
+    match (method, path.split('?').next().unwrap_or_default()) {
+        ("POST", "/Users/AuthenticateByName") => {
+            let login: serde_json::Value = serde_json::from_str(body).unwrap();
+            match (login["Username"].as_str(), login["Pw"].as_str()) {
+                (Some(name), Some("right")) => json(serde_json::json!({
+                    "User": { "Id": format!("jf-{}", name.to_lowercase()), "Name": name },
+                    "AccessToken": "jellyfin-token"
+                })),
+                _ => (401, "{}".to_owned()),
+            }
+        }
+        ("POST", "/Sessions/Logout") => (204, String::new()),
+        ("GET", "/Items") if path.contains("IncludeItemTypes=Series") => json(serde_json::json!({
+            "Items": [
+                { "Id": "s-watched", "ProviderIds": { "Tmdb": "300" } },
+                { "Id": "s-sequel", "ProviderIds": { "Tmdb": "301", "Imdb": "tt1111111" } },
+                { "Id": "s-none", "ProviderIds": {} },
+            ]
+        })),
+        ("GET", "/Items") if path.contains("Filters=IsPlayed") => json(serde_json::json!({
+            "Items": [{ "Id": "e1", "SeriesId": "s-watched" }, { "Id": "e2", "SeriesId": "s-watched" }]
+        })),
+        ("GET", "/Items") if path.contains("ParentId=s-sequel") => json(serde_json::json!({
+            "Items": [
+                { "Id": "e1", "ParentIndexNumber": 1 }, { "Id": "e2", "ParentIndexNumber": 1 },
+                { "Id": "e3", "ParentIndexNumber": 1 }, { "Id": "e4", "ParentIndexNumber": 2 },
+            ]
+        })),
+        _ => (404, "{}".to_owned()),
+    }
+}
+
+/// A core with the Seerr API on, pointed at a fake TMDB and a fake Jellyfin.
+async fn seerr_setup() -> Setup {
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/x")], 1);
+    let tmdb = fake_server(fake_tmdb).await;
+    let jellyfin = fake_server(fake_jellyfin_users).await;
+    s.core.set_tmdb_url(&tmdb);
+    let mut settings = s.core.settings().unwrap();
+    settings.jellyfin = kura_domain::Jellyfin {
+        url: jellyfin,
+        api_key: "secret".to_owned(),
+    };
+    settings.seerr = kura_domain::Seerr {
+        enabled: true,
+        tmdb_key: "token".to_owned(),
+    };
+    s.core.save_settings(&settings).unwrap();
+    s
+}
+
+fn home() -> std::net::IpAddr {
+    std::net::IpAddr::from([127, 0, 0, 1])
+}
+
+async fn mia(s: &Setup) -> SeerrUser {
+    let login = s.core.seerr_login("Mia", "right", home()).await.unwrap();
+    login.unwrap().user
+}
+
+fn ids(results: &SeerrResults) -> Vec<i64> {
+    results.results.iter().map(|title| title.id).collect()
+}
+
+#[tokio::test]
+async fn the_seerr_api_answers_only_when_it_is_switched_on() {
+    let s = seerr_setup().await;
+    let mut settings = s.core.settings().unwrap();
+    settings.seerr.enabled = false;
+    s.core.save_settings(&settings).unwrap();
+    let login = s.core.seerr_login("Mia", "right", home()).await;
+    assert!(matches!(login, Err(CoreError::SeerrOff)));
+}
+
+#[tokio::test]
+async fn jellyfin_logins_get_an_account_with_their_name_or_the_one_named_alike() {
+    let s = seerr_setup().await;
+    assert_eq!(
+        s.core.seerr_login("Mia", "wrong", home()).await.unwrap(),
+        None
+    );
+
+    let login = s
+        .core
+        .seerr_login("Mia", "right", home())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(login.user.user.name, "Mia");
+    assert_eq!(login.user.user.role, Role::User);
+    assert_eq!(login.user.jellyfin_user, "jf-mia");
+    assert_eq!(
+        s.core.seerr_session(&login.token).unwrap(),
+        Some(login.user.clone())
+    );
+    // The Pelagica session is no login to Kura's web app.
+    assert_eq!(s.core.session(&login.token).unwrap(), None);
+    // The account has no password anyone knows.
+    assert_eq!(s.core.login("Mia", "right", home()).await.unwrap(), None);
+
+    // The same Jellyfin user gets the same account; Kura's admin is linked by name.
+    let again = s
+        .core
+        .seerr_login("Mia", "right", home())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.user.user.id, login.user.user.id);
+    let admin = s
+        .core
+        .seerr_login("admin", "right", home())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(admin.user.user.id, s.user);
+
+    s.core.seerr_logout(&login.token).unwrap();
+    assert_eq!(s.core.seerr_session(&login.token).unwrap(), None);
+}
+
+#[tokio::test]
+async fn suggestions_come_from_what_was_watched_without_what_is_there() {
+    let s = seerr_setup().await;
+    let mia = mia(&s).await;
+    // 301 is in Jellyfin, the cartoon no anime; 100 and 500 are suggested, then filled up.
+    let for_you = s.core.seerr_for_you(&mia).await.unwrap();
+    assert_eq!(ids(&for_you)[..2], [500, 100]);
+    assert!(ids(&for_you).contains(&600));
+    assert!(ids(&for_you).contains(&700));
+    assert!(!ids(&for_you).contains(&301));
+    assert!(!ids(&for_you).contains(&400));
+    assert_eq!(for_you.results[0].poster_path.as_deref(), Some("/500.jpg"));
+
+    // Once 100 is requested, it is no suggestion any more, also from the kept list.
+    s.core.seerr_request(&mia, 100, None).await.unwrap();
+    let for_you = s.core.seerr_for_you(&mia).await.unwrap();
+    assert_eq!(ids(&for_you)[0], 500);
+    assert!(!ids(&for_you).contains(&100));
+    let discover = s.core.seerr_discover(&mia, 1).await.unwrap();
+    assert_eq!(ids(&discover), vec![700]);
+    let recommended = s.core.seerr_recommendations(&mia, 100).await.unwrap();
+    assert_eq!(ids(&recommended), vec![500]);
+}
+
+#[tokio::test]
+async fn search_keeps_what_is_there_marked_for_playing() {
+    let s = seerr_setup().await;
+    let mia = mia(&s).await;
+    let found = s.core.seerr_search(&mia, "sequel", 1).await.unwrap();
+    assert_eq!(ids(&found), vec![301, 100]);
+    let sequel = found.results[0].media_info.as_ref().unwrap();
+    assert_eq!(sequel.status, 5);
+    assert_eq!(sequel.jellyfin_media_id.as_deref(), Some("s-sequel"));
+    assert_eq!(found.results[1].media_info, None);
+
+    // Per season: season 1 is complete in Jellyfin, season 2 has one of twelve episodes.
+    let tv = s.core.seerr_tv(&mia, 301).await.unwrap();
+    let info = tv.media_info.unwrap();
+    assert_eq!(info.status, 4);
+    let seasons: Vec<(u32, u8)> = info
+        .seasons
+        .iter()
+        .map(|s| (s.season_number, s.status))
+        .collect();
+    assert_eq!(seasons, vec![(1, 5), (2, 4)]);
+    assert_eq!(tv.number_of_seasons, 2);
+    assert_eq!(tv.overview, "In English.");
+    assert_eq!(
+        tv.related_videos[0].url,
+        "https://www.youtube.com/watch?v=abc"
+    );
+}
+
+#[tokio::test]
+async fn a_request_from_pelagica_is_found_on_the_site_by_its_imdb_id_and_waits() {
+    let s = seerr_setup().await;
+    let mia = mia(&s).await;
+    let request = s
+        .core
+        .seerr_request(&mia, 100, Some(vec![2]))
+        .await
+        .unwrap();
+    assert_eq!(request.status, 1);
+    assert_eq!(request.requested_by.display_name, "Mia");
+    let seasons: Vec<u32> = request.seasons.iter().map(|s| s.season_number).collect();
+    assert_eq!(seasons, vec![2]);
+
+    let stored = s.core.requests(None).unwrap();
+    assert_eq!(stored.len(), 1);
+    let stored = &stored[0];
+    assert!(stored.matched);
+    assert_eq!(
+        (stored.site, stored.slug.as_str()),
+        (SiteId::AniWorld, "lantern-road")
+    );
+    assert_eq!(stored.series_title, "Lantern: Road?");
+    assert_eq!(stored.user_name, "Mia");
+    assert_eq!(stored.tmdb_id, Some(100));
+    assert_eq!(stored.picked.seasons, vec![2]);
+    // Nothing is queued before an admin accepts.
+    assert!(s.core.jobs().unwrap().is_empty());
+    assert_eq!(
+        s.core.seerr_title(100).unwrap(),
+        Some((SiteId::AniWorld, "lantern-road".to_owned()))
+    );
+
+    // Pelagica shows it as pending, the season as requested.
+    let tv = s.core.seerr_tv(&mia, 100).await.unwrap();
+    let info = tv.media_info.unwrap();
+    assert_eq!(info.status, 2);
+    assert_eq!(info.requests[0].seasons[0].season_number, 2);
+
+    // The same season again is refused; every season asks for the whole series.
+    let again = s.core.seerr_request(&mia, 100, Some(vec![2])).await;
+    assert!(matches!(again, Err(CoreError::Conflict(_))));
+    s.core
+        .seerr_request(&mia, 100, Some(vec![1, 2]))
+        .await
+        .unwrap();
+    assert!(s.core.requests(None).unwrap()[0].picked.all);
+}
+
+#[tokio::test]
+async fn a_request_for_a_title_on_no_site_waits_for_an_admin_to_assign_one() {
+    let s = seerr_setup().await;
+    let mia = mia(&s).await;
+    s.core.seerr_request(&mia, 200, None).await.unwrap();
+    let stored = s.core.requests(None).unwrap().remove(0);
+    assert!(!stored.matched);
+    assert_eq!(stored.series_title, "Nowhere Show");
+    assert_eq!(stored.imdb_id.as_deref(), Some("tt9999999"));
+    assert!(stored.picked.all);
+
+    let accepted = s.core.accept_request(stored.id, s.user).await;
+    assert!(matches!(accepted, Err(CoreError::Invalid(_))));
+
+    s.core
+        .match_request(stored.id, SiteId::AniWorld, "lantern-road")
+        .await
+        .unwrap();
+    let all = kura_domain::Picked {
+        all: false,
+        seasons: vec![1],
+        episodes: Vec::new(),
+    };
+    s.core.set_request_picked(stored.id, &all).unwrap();
+    assert_eq!(s.core.accept_request(stored.id, s.user).await.unwrap(), 3);
+    assert_eq!(
+        s.core.seerr_title(200).unwrap(),
+        Some((SiteId::AniWorld, "lantern-road".to_owned()))
+    );
+    // Now downloading: shown as processing.
+    let tv = s.core.seerr_tv(&mia, 200).await.unwrap();
+    assert_eq!(tv.media_info.unwrap().status, 3);
 }

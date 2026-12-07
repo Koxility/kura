@@ -44,6 +44,7 @@ const sections: Section[] = [
   { id: "sites", title: "Sites", admin: true },
   { id: "auto-sync", title: "Auto-Sync", admin: true },
   { id: "jellyfin", title: "Jellyfin", admin: true },
+  { id: "pelagica", title: "Pelagica", admin: true },
   { id: "aniworld", title: "AniWorld", admin: true },
   { id: "account", title: "Account" },
   { id: "theme", title: "Theme" },
@@ -189,6 +190,7 @@ function SettingsForm({
         {section === "sites" && <Sites draft={draft} change={change} />}
         {section === "auto-sync" && <AutoSync draft={draft} change={change} />}
         {section === "jellyfin" && <Jellyfin draft={draft} change={change} />}
+        {section === "pelagica" && <Pelagica draft={draft} change={change} />}
         {section === "aniworld" && <AniWorld />}
         {section === "configuration" && (
           <Configuration settings={initial} onImport={(imported) => save.mutate(imported)} />
@@ -584,6 +586,76 @@ function Jellyfin({ draft, change }: SectionProps) {
         </button>
         <span className={ui.muted} role="status">
           {test.isPending ? "Asking…" : test.isSuccess && `Connected to ${test.data.server}.`}
+        </span>
+      </div>
+      {test.isError && (
+        <p className={ui.error} role="alert">
+          {test.error.message}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Kura as the Seerr server of Pelagica: titles from TMDB, logins and libraries from Jellyfin. */
+function Pelagica({ draft, change }: SectionProps) {
+  const seerr = draft.seerr;
+  const set = (part: Partial<Settings["seerr"]>) => change({ seerr: { ...seerr, ...part } });
+  const test = useMutation({
+    mutationFn: () => api("/admin/tmdb/test", "POST", { tmdb_key: seerr.tmdb_key }),
+  });
+  const address = window.location.origin;
+  const noJellyfin = !draft.jellyfin.url.trim();
+
+  return (
+    <>
+      <p className={styles.hint}>
+        Pelagica, a front end for Jellyfin, can show and request titles through a Seerr server.
+        Kura can be that server: enter <span className={ui.mono}>{address}</span> as the Seerr
+        address in Pelagica. People log in with their Jellyfin name and password. Pelagica shows
+        anime from TMDB, with suggestions from what each person watched in Jellyfin, leaving out
+        what is already there, downloading or requested. Kura looks a title up on AniWorld and
+        SerienStream only when someone requests it; the request lands under Requests with the
+        Jellyfin name and waits for an admin. A title Kura does not find waits there too, to be
+        assigned to a series by hand.
+      </p>
+      {noJellyfin && (
+        <p className={ui.notice}>Set up Jellyfin first: it checks the logins and knows what is there.</p>
+      )}
+      <label className={`${ui.check} ${styles.toggle}`}>
+        <input
+          type="checkbox"
+          checked={seerr.enabled}
+          onChange={(event) => set({ enabled: event.target.checked })}
+        />
+        Answer as a Seerr server
+      </label>
+      <label className={ui.field}>
+        TMDB API key
+        <input
+          className={ui.input}
+          type="password"
+          autoComplete="off"
+          value={seerr.tmdb_key}
+          onChange={(event) => set({ tmdb_key: event.target.value })}
+          placeholder={
+            seerr.tmdb_key_set
+              ? "Saved; leave empty to keep it"
+              : "From themoviedb.org: Settings, API (key or read access token)"
+          }
+        />
+      </label>
+      <div className={`${ui.actions} ${styles.left}`}>
+        <button
+          type="button"
+          className={ui.button}
+          disabled={test.isPending || (!seerr.tmdb_key.trim() && !seerr.tmdb_key_set)}
+          onClick={() => test.mutate()}
+        >
+          Test key
+        </button>
+        <span className={ui.muted} role="status">
+          {test.isPending ? "Asking…" : test.isSuccess && "TMDB takes the key."}
         </span>
       </div>
       {test.isError && (

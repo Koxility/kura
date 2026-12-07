@@ -47,4 +47,31 @@ Sites are `aniworld` or `serienstream`; languages are `german_dub`, `german_sub`
 | `POST /admin/theme/songs?name=…` · `DELETE /admin/theme/songs/{id}` | admin | Add a song (the MP3 as the body), remove one |
 | `PUT /admin/aniworld/token` · `DELETE /admin/aniworld/token` | admin | Save the AniWorld login, `{ token }` with the value of the account's `remember_token` cookie, once AniWorld takes it (`400` with why otherwise); or remove it. The settings show only `aniworld: { token_set }`; `PUT /settings` leaves the login alone |
 
+| `POST /requests/{id}/accept` · `POST /requests/{id}/reject` · `POST /requests/{id}/cancel` | admin; cancel: the user who asked | Decide on an open request; a request from Pelagica whose title is on no site (`matched: false`) can only be accepted once a series is assigned |
+| `POST /requests/{id}/match` | admin | `{ site, slug }`: the series an open request is for, e.g. one from Pelagica that Kura did not find (`matched: false`) |
+| `PUT /requests/{id}/picked` | admin | `{ all, seasons, episodes }`: what an open request asks for, before it is accepted |
+| `POST /admin/tmdb/test` | admin | `{ tmdb_key }`: whether TMDB takes the key; empty checks the saved one. The settings show only `seerr: { enabled, tmdb_key: "", tmdb_key_set }` |
+
+Requests carry `tmdb_id` (a request from Pelagica) and `matched`.
+
 To find the Kura title for a Jellyfin series, search by its name and compare `imdb_id` from the title page with the series' IMDb ID; Kura also puts `[imdbid-tt…]` into every series folder it creates.
+
+## Seerr API for Pelagica
+
+With *Settings → Pelagica* switched on, a TMDB key saved and Jellyfin set up, Kura answers the part of [Seerr](https://github.com/seerr-team/seerr)'s API that [Pelagica](https://github.com/KartoffelChipss/pelagica) uses, under the same `/api/v1`. In Pelagica, Kura's address is the Seerr server. While it is off, these answer `503`.
+
+Logging in is Seerr's Jellyfin login: `POST /auth/jellyfin` with `{ username, password }`, checked by Jellyfin, sets the cookie `connect.sid`. That session reaches only these paths; Kura's own API answers it `401`, and Kura's session or API key does not reach these (`403`). Answers are in Seerr's form (camelCase); errors keep Kura's form.
+
+| Method and path | What |
+|---|---|
+| `POST /auth/jellyfin` · `POST /auth/logout` · `GET /auth/me` | Log in, log out, the logged-in user |
+| `GET /search?query=…` | Anime on TMDB by name; titles that are there carry `mediaInfo` (`status` 5 and `jellyfinMediaId` when in Jellyfin) |
+| `GET /discover/trending` | Suggestions from what the user watched in Jellyfin, without what is there, downloading or requested |
+| `GET /discover/tv?page=…` | Popular anime that are not there yet |
+| `GET /discover/movies` · `GET /movie/{id}/recommendations` | Always empty: Kura downloads series |
+| `GET /tv/{id}` · `GET /tv/{id}/recommendations` | A series with its seasons and per-season state; TMDB's recommendations without what is there |
+| `GET /movie/{id}` | `404` |
+| `GET /person/{id}/combined_credits` | Empty |
+| `POST /request` | `{ mediaType: "tv", mediaId, seasons? }` (season numbers, `"all"` or nothing for the whole series): a request in Kura's list, `201`. `409` when the seasons are requested already |
+
+`mediaInfo.status` is Seerr's: 2 requested, 3 accepted or downloading, 4 partly there, 5 in Jellyfin; requests have `status` 1 waiting, 2 accepted, 3 rejected. Outside the API, `GET /tv/{tmdb id}` opens the title in Kura once it is known as a series of a site, else the requests.

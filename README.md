@@ -39,6 +39,7 @@ Kura (蔵, "storehouse") is a self-hosted web app. You browse AniWorld and Serie
 - Tells Jellyfin to scan just the series folders that got new episodes, once the queue is empty.
 - The 50 newest AniWorld episodes on Home, and AniWorld's release calendar in its own tab.
 - API keys per user, so other programs such as [Musubi](https://github.com/Koxility/musubi) can use Kura; see [docs/API.md](docs/API.md).
+- Answers as a Seerr server for [Pelagica](https://github.com/KartoffelChipss/pelagica): people log in with Jellyfin, get anime suggested from what they watched (via TMDB), and their requests land in Kura; see [Pelagica](docs/wiki/Pelagica.md).
 
 **Share** — one server for the whole household.
 
@@ -175,7 +176,7 @@ You are responsible for how you use it and for following the laws and terms that
 
 Questions about content hosted by another service should be directed to that service.
 
-Kura is an independent project. It is not affiliated with, endorsed by or sponsored by AniWorld, SerienStream, any video provider, IMDb or Jellyfin; their names and trademarks belong to their respective owners. Questions about content hosted by another service should be directed to that service.
+Kura is an independent project. It is not affiliated with, endorsed by or sponsored by AniWorld, SerienStream, any video provider, IMDb, TMDB, Jellyfin, Seerr or Pelagica; their names and trademarks belong to their respective owners. Questions about content hosted by another service should be directed to that service.
 
 ## License
 

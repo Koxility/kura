@@ -186,6 +186,11 @@ impl Core {
         )
     }
 
+    /// Forgets the wrong tries of a login that worked.
+    pub(crate) fn login_tries_forget(&self, key: &(IpAddr, String)) {
+        self.login_tries().remove(key);
+    }
+
     fn login_tries(&self) -> std::sync::MutexGuard<'_, LoginTries> {
         self.logins.lock().unwrap_or_else(PoisonError::into_inner)
     }

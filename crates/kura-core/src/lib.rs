@@ -13,6 +13,7 @@ mod moved;
 mod naming;
 mod net;
 mod requests;
+mod seerr;
 mod sync;
 mod theme;
 
@@ -41,6 +42,7 @@ pub use library::{Entry, LibraryRoot};
 pub use mail::RESET_TTL;
 pub use naming::{DEFAULT_TEMPLATE, default_template};
 pub use net::REPOSITORY;
+pub use seerr::{MediaInfo, MediaRequest, SeerrLogin, SeerrResults, SeerrTv, SeerrUser, TvResult};
 use serde::Serialize;
 pub use sync::{RunReport, SyncStatus, TitleCheck, TrackedTitle, Trigger, Waiting};
 pub use theme::{MOST_MUSIC_BYTES, Music};
@@ -77,6 +79,12 @@ pub enum CoreError {
     /// Jellyfin did not answer or refused; the text is shown to the admin.
     #[error("{0}")]
     Jellyfin(String),
+    /// TMDB did not answer or refused; the text is shown.
+    #[error("{0}")]
+    Tmdb(String),
+    /// The Seerr API for Pelagica is switched off, has no TMDB key, or Jellyfin is not set up.
+    #[error("Kura's Seerr API is switched off; an admin turns it on under Settings, Pelagica")]
+    SeerrOff,
     /// No mail server is set up, so no mail can be sent.
     #[error("password reset by mail is not set up; ask an admin")]
     MailNotSetUp,
@@ -233,6 +241,8 @@ pub struct Core {
     data_dir: Mutex<Option<PathBuf>>,
     /// One change to the song list at a time.
     songs_lock: Mutex<()>,
+    /// What the Seerr API keeps: TMDB answers, what Jellyfin users have and get suggested.
+    seerr: seerr::Kept,
 }
 
 /// When a site's full list was fetched, and the list.
@@ -302,6 +312,7 @@ impl Core {
             pending_scan: Mutex::default(),
             data_dir: Mutex::default(),
             songs_lock: Mutex::default(),
+            seerr: seerr::Kept::default(),
         });
         if let Ok(settings) = core.store.settings() {
             core.apply_logins(&settings);
@@ -494,6 +505,9 @@ impl Core {
     pub fn save_settings(&self, settings: &Settings) -> Result<Settings> {
         let mut settings = settings.clone();
         self.keep_jellyfin_key(&mut settings.jellyfin)?;
+        if settings.seerr.tmdb_key.trim().is_empty() {
+            settings.seerr.tmdb_key = self.store.settings()?.seerr.tmdb_key;
+        }
         settings.aniworld = self.store.settings()?.aniworld;
         let settings = &settings;
         check_settings(settings)?;
