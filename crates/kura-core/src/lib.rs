@@ -42,7 +42,9 @@ pub use library::{Entry, LibraryRoot};
 pub use mail::RESET_TTL;
 pub use naming::{DEFAULT_TEMPLATE, default_template};
 pub use net::REPOSITORY;
-pub use seerr::{MediaInfo, MediaRequest, SeerrLogin, SeerrResults, SeerrTv, SeerrUser, TvResult};
+pub use seerr::{
+    Located, MediaInfo, MediaRequest, SeerrLogin, SeerrResults, SeerrTv, SeerrUser, TvResult,
+};
 use serde::Serialize;
 pub use sync::{RunReport, SyncStatus, TitleCheck, TrackedTitle, Trigger, Waiting};
 pub use theme::{MOST_MUSIC_BYTES, Music};

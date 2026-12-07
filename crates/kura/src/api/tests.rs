@@ -2131,7 +2131,7 @@ async fn pelagica_logs_in_with_jellyfin_and_its_session_only_reaches_the_seerr_a
 }
 
 #[tokio::test]
-async fn pelagicas_link_to_an_unknown_title_opens_the_requests() {
+async fn pelagicas_link_to_an_unknown_title_opens_kura_without_asking_the_sites() {
     let server = Server::start().await;
     let http = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -2143,5 +2143,20 @@ async fn pelagicas_link_to_an_unknown_title_opens_the_requests() {
         .await
         .unwrap();
     assert!(response.status().is_redirection());
-    assert_eq!(response.headers()["location"], "/requests");
+    // Not logged in to Kura: nothing is looked up.
+    assert_eq!(response.headers()["location"], "/");
+    let response = http
+        .get(format!("{}/tv/not-a-number", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.headers()["location"], "/");
+}
+
+#[test]
+fn names_are_encoded_for_the_search_link() {
+    assert_eq!(
+        seerr::percent_encode("Frieren: Beyond Journey’s End"),
+        "Frieren%3A%20Beyond%20Journey%E2%80%99s%20End"
+    );
 }

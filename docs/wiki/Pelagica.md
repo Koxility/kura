@@ -22,4 +22,6 @@ Kura looks the title up on AniWorld, then SerienStream, only when someone reques
 - **Not found on a site**: the request is listed anyway. *Assign series* searches a site and picks the series; Kura remembers it for later requests of the same title. *Change series* does the same for a title Kura found as the wrong series.
 - **Seasons**: Pelagica asks for seasons as TMDB counts them; the sites often split a series differently. *Whole series* switches the request to every season before you accept it. Asking for every season in Pelagica asks for the whole series anyway.
 
+Pelagica's button that opens a title on the Seerr server opens it in Kura, also before anyone requested it: Kura looks the title up on the sites then (only when you are logged in to Kura in that browser). A title it does not find opens Kura's search with its name.
+
 Pelagica shows a requested title as requested, an accepted one as processing until Jellyfin has it, and per season what Jellyfin has.

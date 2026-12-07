@@ -74,4 +74,4 @@ Logging in is Seerr's Jellyfin login: `POST /auth/jellyfin` with `{ username, pa
 | `GET /person/{id}/combined_credits` | Empty |
 | `POST /request` | `{ mediaType: "tv", mediaId, seasons? }` (season numbers, `"all"` or nothing for the whole series): a request in Kura's list, `201`. `409` when the seasons are requested already |
 
-`mediaInfo.status` is Seerr's: 2 requested, 3 accepted or downloading, 4 partly there, 5 in Jellyfin; requests have `status` 1 waiting, 2 accepted, 3 rejected. Outside the API, `GET /tv/{tmdb id}` opens the title in Kura once it is known as a series of a site, else the requests.
+`mediaInfo.status` is Seerr's: 2 requested, 3 accepted or downloading, 4 partly there, 5 in Jellyfin; requests have `status` 1 waiting, 2 accepted, 3 rejected. Outside the API, `GET /tv/{tmdb id}` (Pelagica's link to a title) opens the title in Kura. A title not known yet as a series of a site is looked for on the sites right then, as for a request, but only when the browser is logged in to Kura; a title Kura does not find opens Kura's search with its name (`/?q=…`), and Kura does not look for it again for an hour. Without a Kura login it opens `/`.
