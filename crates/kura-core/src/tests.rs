@@ -2597,3 +2597,40 @@ async fn a_request_for_a_title_on_no_site_waits_for_an_admin_to_assign_one() {
     let tv = s.core.seerr_tv(&mia, 200).await.unwrap();
     assert_eq!(tv.media_info.unwrap().status, 3);
 }
+
+#[tokio::test]
+async fn pelagicas_link_finds_the_title_before_it_is_requested() {
+    let s = seerr_setup().await;
+    // Found by IMDb ID and remembered, without any request.
+    assert_eq!(
+        s.core.seerr_locate(100).await.unwrap(),
+        Located::Site(SiteId::AniWorld, "lantern-road".to_owned())
+    );
+    assert_eq!(
+        s.core.seerr_title(100).unwrap(),
+        Some((SiteId::AniWorld, "lantern-road".to_owned()))
+    );
+    assert!(s.core.requests(None).unwrap().is_empty());
+
+    // On no site: the name, to search by hand; noted, so the next click does not search.
+    let missing = Located::Missing {
+        name: "Nowhere Show".to_owned(),
+    };
+    assert_eq!(s.core.seerr_locate(200).await.unwrap(), missing);
+    assert!(s.core.seerr.misses.lock().unwrap().contains_key(&200));
+    assert_eq!(s.core.seerr_locate(200).await.unwrap(), missing);
+
+    // Assigning a series by hand ends the miss; the link then opens it.
+    let mia = mia(&s).await;
+    s.core.seerr_request(&mia, 200, None).await.unwrap();
+    let id = s.core.requests(None).unwrap()[0].id;
+    s.core
+        .match_request(id, SiteId::AniWorld, "lantern-road")
+        .await
+        .unwrap();
+    assert!(!s.core.seerr.misses.lock().unwrap().contains_key(&200));
+    assert_eq!(
+        s.core.seerr_locate(200).await.unwrap(),
+        Located::Site(SiteId::AniWorld, "lantern-road".to_owned())
+    );
+}

@@ -41,6 +41,9 @@ const WATCHED: usize = 30;
 /// Suggestions are filled up with popular anime to this many.
 const AT_LEAST: usize = 20;
 
+/// How long a title that is on no site is not looked for again when its link is opened.
+const MISS_TTL: Duration = Duration::from_secs(60 * 60);
+
 /// Search hits on a site that Kura opens to compare the IMDb ID, per site.
 const CANDIDATES: usize = 5;
 
@@ -66,6 +69,17 @@ pub(crate) struct Kept {
     shelves: Mutex<HashMap<String, (Instant, Arc<Shelf>)>>,
     /// Each Jellyfin user's suggestions, before what is there is left out.
     for_you: Mutex<Suggested>,
+    /// TMDB titles that were looked for on the sites and not found, and when.
+    pub(crate) misses: Mutex<HashMap<i64, Instant>>,
+}
+
+/// Where a TMDB title is in Kura.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Located {
+    /// A series of a site.
+    Site(SiteId, String),
+    /// On no site, as far as Kura found; with its name, to search by hand.
+    Missing { name: String },
 }
 
 /// A Jellyfin user logged in through Pelagica.
@@ -673,23 +687,7 @@ impl Core {
             .imdb_id
             .clone()
             .filter(|id| kura_domain::is_imdb_id(id) && id != "none");
-        let found = match self.store.tmdb_title(tmdb_id)? {
-            Some(title) => Some((title.site, title.slug)),
-            None => {
-                let found = self.find_on_sites(&key, &details, imdb_id.as_deref()).await;
-                if let Some((site, slug)) = &found {
-                    self.store.save_tmdb_title(
-                        &TmdbTitle {
-                            tmdb_id,
-                            site: *site,
-                            slug: slug.clone(),
-                        },
-                        auth::now(),
-                    )?;
-                }
-                found
-            }
-        };
+        let found = self.locate(&key, &details, imdb_id.as_deref()).await?;
         let (site, slug, title) = match &found {
             Some((site, slug)) => match self.series(*site, slug).await {
                 Ok(series) => (*site, slug.clone(), series.summary.title),
@@ -727,6 +725,70 @@ impl Core {
         let request = self.store.request(id)?;
         let request = request.ok_or(CoreError::Invalid("the request is gone"))?;
         Ok(media_request(&request, &regular))
+    }
+
+    /// Where a TMDB title is, for the link Pelagica shows: the series it was found as, else
+    /// looked for on the sites now, as for a request. A title on no site is not looked for
+    /// again for an hour.
+    pub async fn seerr_locate(&self, tmdb_id: i64) -> Result<Located> {
+        if let Some(title) = self.store.tmdb_title(tmdb_id)? {
+            return Ok(Located::Site(title.site, title.slug));
+        }
+        let (key, _) = self.seerr_setup()?;
+        let details = self.seerr.tmdb.tv(&key, tmdb_id).await?;
+        let missed = self.misses().get(&tmdb_id).copied();
+        if missed.is_some_and(|at| at.elapsed() < MISS_TTL) {
+            return Ok(Located::Missing { name: details.name });
+        }
+        let imdb_id = details
+            .external_ids
+            .imdb_id
+            .clone()
+            .filter(|id| kura_domain::is_imdb_id(id) && id != "none");
+        Ok(
+            match self.locate(&key, &details, imdb_id.as_deref()).await? {
+                Some((site, slug)) => Located::Site(site, slug),
+                None => Located::Missing { name: details.name },
+            },
+        )
+    }
+
+    /// The series a TMDB title is: the one it was found as before, else the one found on the
+    /// sites now, which is remembered. A miss is noted for [`Core::seerr_locate`].
+    async fn locate(
+        &self,
+        key: &str,
+        details: &TvDetails,
+        imdb_id: Option<&str>,
+    ) -> Result<Option<(SiteId, String)>> {
+        if let Some(title) = self.store.tmdb_title(details.id)? {
+            return Ok(Some((title.site, title.slug)));
+        }
+        let found = self.find_on_sites(key, details, imdb_id).await;
+        match &found {
+            Some((site, slug)) => {
+                self.store.save_tmdb_title(
+                    &TmdbTitle {
+                        tmdb_id: details.id,
+                        site: *site,
+                        slug: slug.clone(),
+                    },
+                    auth::now(),
+                )?;
+                self.misses().remove(&details.id);
+            }
+            None => {
+                self.misses().insert(details.id, Instant::now());
+            }
+        }
+        Ok(found)
+    }
+
+    fn misses(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Instant>> {
+        self.seerr
+            .misses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Where a TMDB title is in Kura, for the link Pelagica shows.
@@ -770,6 +832,7 @@ impl Core {
                 slug: slug.to_owned(),
             };
             self.store.save_tmdb_title(&title, auth::now())?;
+            self.misses().remove(&tmdb_id);
         }
         let _ = self.events.send(crate::Event::RequestsChanged);
         Ok(())

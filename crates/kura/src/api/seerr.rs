@@ -5,7 +5,7 @@
 //! uses, `connect.sid`. Such a session only reaches this API, not Kura's own.
 
 use axum::response::Redirect;
-use kura_core::{SeerrLogin, SeerrResults, SeerrUser};
+use kura_core::{Located, SeerrLogin, SeerrResults, SeerrUser};
 
 use super::*;
 
@@ -195,21 +195,57 @@ pub(super) async fn request(
     Ok((StatusCode::CREATED, Json(created)).into_response())
 }
 
-/// The link Pelagica shows for a title on its Seerr server: the title's page in Kura once
-/// it is known as a series of a site, else the requests.
-pub(super) async fn title_link(State(core): App, Path(id): Path<String>) -> Redirect {
-    let found = id
-        .parse::<i64>()
-        .ok()
-        .and_then(|id| core.seerr_title(id).ok().flatten());
+/// The link Pelagica shows for a title on its Seerr server: the title's page in Kura. A title
+/// not known yet as a series of a site is looked for on the sites now, as for a request, but
+/// only for someone logged in to Kura, so a stranger's link cannot make Kura ask the sites. A
+/// title Kura does not find opens Kura's search with its name; anything else opens Kura.
+pub(super) async fn title_link(
+    State(core): App,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Redirect {
+    let Ok(id) = id.parse::<i64>() else {
+        return Redirect::to("/");
+    };
+    let known = core.seerr_title(id).ok().flatten();
+    let located = match known {
+        Some((site, slug)) => Located::Site(site, slug),
+        None => {
+            let logged_in = matches!(caller(&core, &Method::GET, &headers), Ok(Some(_)));
+            if !logged_in {
+                return Redirect::to("/");
+            }
+            match core.seerr_locate(id).await {
+                Ok(located) => located,
+                Err(err) => {
+                    tracing::warn!("could not look up a title Pelagica links to: {err}");
+                    return Redirect::to("/");
+                }
+            }
+        }
+    };
     let safe = |slug: &str| {
         slug.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     };
-    match found {
-        Some((site, slug)) if safe(&slug) => {
+    match located {
+        Located::Site(site, slug) if safe(&slug) => {
             Redirect::to(&format!("/series/{}/{slug}", site.as_str()))
         }
-        _ => Redirect::to("/requests"),
+        Located::Missing { name } => Redirect::to(&format!("/?q={}", percent_encode(&name))),
+        Located::Site(..) => Redirect::to("/"),
     }
+}
+
+/// Text for a URL's query: everything but letters, digits and `-_.~` as `%XX`.
+pub(super) fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
