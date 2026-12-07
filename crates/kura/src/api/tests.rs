@@ -1985,3 +1985,163 @@ async fn setup_codes_cannot_be_guessed_at_speed() {
     }
     assert_eq!(codes, [400, 400, 400, 400, 400, 429], "{codes:?}");
 }
+
+/// A Jellyfin that takes the password `right` for any name, as user `jf-<name>`.
+async fn fake_jellyfin_login() -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let mut data = Vec::new();
+            let mut buf = [0u8; 4096];
+            let text = loop {
+                let read = stream.read(&mut buf).await.unwrap_or(0);
+                data.extend_from_slice(&buf[..read]);
+                let text = String::from_utf8_lossy(&data).into_owned();
+                let complete = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    body.len() >= length
+                });
+                if complete || read == 0 {
+                    break text;
+                }
+            };
+            let body = text
+                .split_once("\r\n\r\n")
+                .map(|(_, b)| b)
+                .unwrap_or_default();
+            let answer = if text.starts_with("POST /Users/AuthenticateByName") {
+                let login: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                if login["Pw"] == "right" {
+                    let name = login["Username"].as_str().unwrap_or_default();
+                    let json = json!({
+                        "User": { "Id": format!("jf-{name}"), "Name": name },
+                        "AccessToken": ""
+                    })
+                    .to_string();
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}",
+                        json.len()
+                    )
+                } else {
+                    "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        .to_owned()
+                }
+            } else {
+                "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    .to_owned()
+            };
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn pelagica_logs_in_with_jellyfin_and_its_session_only_reaches_the_seerr_api() {
+    let server = Server::start().await;
+    let admin = server.log_in("/setup", "admin", "correct horse").await;
+
+    // Off: Pelagica learns so, nothing else answers without a login.
+    let login = json!({ "username": "mia", "password": "right" });
+    let (code, _) = server
+        .call(Method::POST, "/auth/jellyfin", "", login.clone())
+        .await;
+    assert_eq!(code, 503);
+    assert_eq!(server.get("/auth/me", "").await.0, 403);
+    assert_eq!(server.get("/discover/trending", "").await.0, 403);
+
+    let folder = tempfile::tempdir().unwrap();
+    let (_, mut settings) = server.get("/settings", &admin).await;
+    settings["libraries"] = json!([{ "name": "Main", "path": folder.path().join("main") }]);
+    settings["jellyfin"] = json!({ "url": fake_jellyfin_login().await, "api_key": "key" });
+    settings["seerr"] = json!({ "enabled": true, "tmdb_key": "TMDB-SECRET" });
+    let (code, saved) = server
+        .call(Method::PUT, "/settings", &admin, settings)
+        .await;
+    assert_eq!(code, 200);
+    // The TMDB key is kept, never shown, and kept when the browser sends it back empty.
+    assert!(!saved.to_string().contains("TMDB-SECRET"), "{saved}");
+    assert_eq!(saved["seerr"]["tmdb_key_set"], true);
+    let (code, saved) = server.call(Method::PUT, "/settings", &admin, saved).await;
+    assert_eq!((code, &saved["seerr"]["tmdb_key_set"]), (200, &json!(true)));
+
+    let wrong = json!({ "username": "mia", "password": "wrong" });
+    let (code, _) = server.call(Method::POST, "/auth/jellyfin", "", wrong).await;
+    assert_eq!(code, 401);
+    let response = server
+        .request(Method::POST, "/auth/jellyfin", "")
+        .json(&login)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let cookie = response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(cookie.starts_with("connect.sid=") && cookie.contains("HttpOnly"));
+    let pelagica = cookie.split(';').next().unwrap().to_owned();
+    let user: Value = response.json().await.unwrap();
+    assert_eq!(user["displayName"], "mia");
+
+    let (code, me) = server.get("/auth/me", &pelagica).await;
+    assert_eq!((code, &me["jellyfinUserId"]), (200, &json!("jf-mia")));
+    // Kura's own API does not take the Pelagica session, nor Seerr's search Kura's session.
+    assert_eq!(server.get("/account", &pelagica).await.0, 401);
+    assert_eq!(server.get("/search?q=frieren", &pelagica).await.0, 401);
+    assert_eq!(server.get("/search?query=frieren", &admin).await.0, 403);
+    // Kura's search still answers in Kura's form.
+    assert_eq!(server.get("/search?q=%20", &admin).await, (200, json!([])));
+
+    // No films.
+    let (code, movies) = server.get("/discover/movies", &pelagica).await;
+    assert_eq!((code, &movies["results"]), (200, &json!([])));
+    assert_eq!(server.get("/movie/27205", &pelagica).await.0, 404);
+    let film = json!({ "mediaType": "movie", "mediaId": 27205 });
+    let (code, _) = server.call(Method::POST, "/request", &pelagica, film).await;
+    assert_eq!(code, 400);
+
+    // The new account carries the Jellyfin name and is a plain user.
+    let (_, users) = server.get("/users", &admin).await;
+    let mia = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|user| user["name"] == "mia")
+        .unwrap();
+    assert_eq!(mia["role"], "user");
+
+    let (code, _) = server
+        .call(Method::POST, "/auth/logout", &pelagica, Value::Null)
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(server.get("/auth/me", &pelagica).await.0, 403);
+}
+
+#[tokio::test]
+async fn pelagicas_link_to_an_unknown_title_opens_the_requests() {
+    let server = Server::start().await;
+    let http = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let response = http
+        .get(format!("{}/tv/209867", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_redirection());
+    assert_eq!(response.headers()["location"], "/requests");
+}

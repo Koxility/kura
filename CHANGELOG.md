@@ -4,6 +4,16 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+Kura can be the Seerr server of [Pelagica](https://github.com/KartoffelChipss/pelagica), a front end for Jellyfin: people browse and request anime in Pelagica, and the requests land in Kura.
+
+### Added
+
+- **Seerr API for Pelagica.** Under *Settings → Pelagica*, switch it on and enter a TMDB API key (v3 key or v4 read access token); Jellyfin must be set up. In Pelagica, enter Kura's address (e.g. `https://kura.example.org`) as the Seerr server. Kura answers Seerr's paths under the same `/api/v1`; `/search` tells Kura's search (`q`) and Seerr's (`query`) apart.
+- **Jellyfin logins.** People log in with their Jellyfin name and password, which Jellyfin checks. The Kura account is the one linked to that Jellyfin user, else the one with the same name, else a new account with the role *user* and no password anyone knows. Requests carry the name. A Pelagica session (`connect.sid`) only reaches the Seerr API, not Kura's own.
+- **Titles from TMDB, anime only.** Discover, search and recommendations show animation from Japan. "Trending" is personal: TMDB's recommendations for the series each person watched in Jellyfin, counted, the ones for recently watched series weighing more, filled up with popular anime. Suggestions leave out everything that is in Jellyfin, downloading, downloaded or requested; Jellyfin's own "More like this" covers those. Search keeps titles that are there, marked, so Pelagica offers to play them.
+- **Requests from Pelagica wait for an admin**, like every other request. Kura looks the title up on AniWorld, then SerienStream, only when it is requested: by the IMDb ID from TMDB among the search hits for its names, else a hit with exactly its name. A title it does not find is still listed, as *Not found on a site*; an admin assigns a series to it (*Assign series*, `POST /requests/{id}/match`), and Kura remembers the match. Since the sites often count seasons differently than TMDB, an admin can switch a request to the whole series before accepting it (`PUT /requests/{id}/picked`).
+- Pelagica shows per title whether it is requested, downloading, partly or fully in Jellyfin (per season, from Jellyfin's episodes), and its link to a title opens the title in Kura (`/tv/{tmdb id}`).
+
 ## [1.6.0] - 2026-12-06
 
 Two more providers to download from.

@@ -10,6 +10,7 @@
 - [[Configuration]]
 - [[Folder Structure|Folder-Structure]]
 - [[Roles and Requests|Roles-and-Requests]]
+- [[Pelagica]]
 - [[Updating]]
 - [[Troubleshooting]]
 

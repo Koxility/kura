@@ -189,6 +189,15 @@ export interface Jellyfin {
   api_key_set?: boolean;
 }
 
+/** Kura answering as a Seerr server for Pelagica. */
+export interface SeerrSettings {
+  enabled: boolean;
+  /** Never sent by the server; empty keeps the saved key. */
+  tmdb_key: string;
+  /** Whether a key is saved. Only in answers from the server. */
+  tmdb_key_set?: boolean;
+}
+
 export type Schedule = { kind: "every"; minutes: number } | { kind: "daily"; at: string };
 
 export interface TitleRef {
@@ -218,6 +227,7 @@ export interface Settings {
     removed: (TitleRef & { at: number })[];
   };
   jellyfin: Jellyfin;
+  seerr: SeerrSettings;
   /** Whether Kura has an AniWorld login. Changed through `/admin/aniworld/token` only. */
   aniworld?: AniWorldLogin;
   backdrop: Backdrop;
@@ -277,6 +287,11 @@ export interface Request {
   imdb_id: string | null;
   state: RequestState;
   created_at: number;
+  /** The TMDB title of a request from Pelagica. */
+  tmdb_id?: number | null;
+  /** `false` for a request from Pelagica whose title Kura found on no site: `site` and
+   *  `slug` mean nothing until an admin assigns a series. */
+  matched?: boolean;
 }
 
 /** `[season, episode]`. */
