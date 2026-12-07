@@ -4,6 +4,14 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-07
+
+Pelagica's link to a title opens the title in Kura, also before it is requested.
+
+### Changed
+
+- **Pelagica's button that opens a title on the Seerr server** (`/tv/{tmdb id}`) opened Kura's requests until the title had been requested, since only a request looked it up on the sites. Kura now looks the title up on AniWorld, then SerienStream, as soon as the link is opened, and opens the series; the match is remembered for the request. A title on no site opens Kura's search with its name, and is not looked for again for an hour. The lookup runs only for a browser logged in to Kura, so a link alone cannot make Kura ask the sites.
+
 ## [1.7.0] - 2026-12-07
 
 Kura can be the Seerr server of [Pelagica](https://github.com/KartoffelChipss/pelagica), a front end for Jellyfin: people browse and request anime in Pelagica, and the requests land in Kura.
@@ -459,7 +467,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/Koxility/kura/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Koxility/kura/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Koxility/kura/compare/v1.5.7...v1.6.0
 [1.5.7]: https://github.com/Koxility/kura/compare/v1.5.6...v1.5.7
