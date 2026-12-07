@@ -4,6 +4,8 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-07
+
 Kura can be the Seerr server of [Pelagica](https://github.com/KartoffelChipss/pelagica), a front end for Jellyfin: people browse and request anime in Pelagica, and the requests land in Kura.
 
 ### Added
@@ -457,7 +459,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/Koxility/kura/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Koxility/kura/compare/v1.5.7...v1.6.0
 [1.5.7]: https://github.com/Koxility/kura/compare/v1.5.6...v1.5.7
 [1.5.6]: https://github.com/Koxility/kura/compare/v1.5.5...v1.5.6
