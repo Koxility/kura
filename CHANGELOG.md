@@ -4,6 +4,8 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-14
+
 Search suggests titles while you type, without waiting for the site.
 
 ### Added
@@ -477,7 +479,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/Koxility/kura/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/Koxility/kura/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Koxility/kura/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Koxility/kura/compare/v1.5.7...v1.6.0
