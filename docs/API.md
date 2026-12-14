@@ -32,7 +32,8 @@ Sites are `aniworld` or `serienstream`; languages are `german_dub`, `german_sub`
 | `POST /register/check` | anyone | `{ token }` from an invite link (`…/register#token=…`): the invited `email` and `role`, or `400` |
 | `POST /register` | anyone with an invite | `{ token, name, password }`: creates the account with the invite's email and role and logs it in; `400` for a used or expired invite, `409` for a taken name. There is no sign-up without an invite. |
 | `POST /password-reset/confirm` | anyone | `{ token, password }` from the reset link (`…/reset-password#token=…`): `204`, or `400` for a used or expired link |
-| `GET /search?q=…&site=…` | user | Titles matching the text, on one site or all |
+| `GET /search?q=…&site=…` | user | Titles matching the text, on one site or all; one site's answer is kept for 5 minutes |
+| `GET /catalog/{site}` | user | Every series of the site, with its other names (`aliases`), for suggestions while typing; kept for an hour |
 | `GET /new/{site}` · `GET /popular/{site}` | user | Title lists |
 | `GET /new-episodes/{site}` | user | Newest episodes (AniWorld; empty elsewhere): `slug`, `title`, `season` (0 = films), `number`, `language`, `released` as the site shows it |
 | `GET /calendar/{site}` | user | Today and the next six days (AniWorld; empty elsewhere): `weekday` (1 = Monday), `date`, `today`, `entries` with `title`, `cover_url`, `season` (0 = films), `number`, `time`, `language`, `online` |

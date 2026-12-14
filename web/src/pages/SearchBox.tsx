@@ -1,0 +1,243 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router";
+import { api, type Series, type SeriesSummary, type Site, siteNames } from "../api";
+import { Check } from "../Check";
+import { highlight, prepare, suggest } from "../suggest";
+import ui from "../ui.module.css";
+import styles from "./SearchBox.module.css";
+
+/** Suggestions shown at once. */
+const SUGGESTIONS = 8;
+
+/** A pause in typing this long loads the full results, so Enter shows them at once. */
+const RESULTS_AFTER_MS = 450;
+
+/** A suggestion picked this long loads its page, so opening it shows the page at once. */
+const PAGE_AFTER_MS = 120;
+
+/** The site's full search, as the Home page shows it. Shared, so a prefetch fills its cache. */
+export function searchQuery(site: Site | undefined, term: string) {
+  const path = `/search?site=${site}&q=${encodeURIComponent(term)}`;
+  return {
+    queryKey: ["search", site, path],
+    queryFn: () => api<SeriesSummary[]>(path),
+    staleTime: 10 * 60_000,
+  };
+}
+
+/** Every series of a site with its other names: a few hundred kB, so loaded once and read
+ * again after a while, with fresh marks of what is downloaded. Kura keeps it for an hour. */
+function catalogQuery(site: Site) {
+  return {
+    queryKey: ["catalog", site],
+    queryFn: () => api<SeriesSummary[]>(`/catalog/${site}`),
+    staleTime: 15 * 60_000,
+    gcTime: 60 * 60_000,
+    refetchOnWindowFocus: false,
+  };
+}
+
+function seriesQuery(site: Site, slug: string) {
+  const path = `/series/${site}/${slug}`;
+  return { queryKey: ["series", site, slug], queryFn: () => api<Series>(path), staleTime: 10 * 60_000 };
+}
+
+/** The search field with suggestions from the site's full list while typing. A suggestion
+ * opens its title; Enter without one, or the last row, shows every result of the site. */
+export function SearchBox({
+  site,
+  term,
+  onSearch,
+  children,
+}: {
+  site: Site;
+  /** The search shown now; the field starts with it. */
+  term: string;
+  onSearch: (term: string) => void;
+  /** More buttons after "Search". */
+  children?: ReactNode;
+}) {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const listId = useId();
+  const [draft, setDraft] = useState(term);
+  const [open, setOpen] = useState(false);
+  /** The picked row: a suggestion, the row for all results after them, or -1 for none. */
+  const [active, setActive] = useState(-1);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const catalog = useQuery(catalogQuery(site));
+  const entries = useMemo(() => prepare(catalog.data ?? []), [catalog.data]);
+  const typed = draft.trim();
+  const found = useMemo(() => suggest(entries, typed, SUGGESTIONS), [entries, typed]);
+  const shown = open && typed !== "";
+  const allRow = found.length;
+  const optionId = (index: number) => `${listId}-${index}`;
+
+  // Loads the full results once typing pauses; a later keystroke cancels it.
+  useEffect(() => {
+    if (typed.length < 3 || typed === term) return;
+    const wait = setTimeout(() => client.prefetchQuery(searchQuery(site, typed)), RESULTS_AFTER_MS);
+    return () => clearTimeout(wait);
+  }, [client, site, typed, term]);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  /** Loads a suggestion's page once it stays picked for a moment. */
+  function preload(index: number) {
+    clearTimeout(timer.current);
+    const series = found[index]?.series;
+    if (!series) return;
+    timer.current = setTimeout(
+      () => client.prefetchQuery(seriesQuery(series.site, series.slug)),
+      PAGE_AFTER_MS,
+    );
+  }
+
+  function pick(index: number) {
+    setActive(index);
+    preload(index);
+  }
+
+  function submit(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    setOpen(false);
+    onSearch(typed);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!typed) return;
+      event.preventDefault();
+      setOpen(true);
+      const rows = found.length + 1;
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      // From the field down to the first row, from the first row up back to the field.
+      const next = active + step;
+      pick(next < -1 ? rows - 1 : next >= rows ? -1 : next);
+    } else if (event.key === "Enter" && shown && active >= 0 && active < allRow) {
+      event.preventDefault();
+      const { series } = found[active];
+      setOpen(false);
+      navigate(`/series/${series.site}/${series.slug}`);
+    } else if (event.key === "Escape" && shown) {
+      // Closes the list; the field keeps what was typed.
+      event.preventDefault();
+      setOpen(false);
+      setActive(-1);
+    }
+  }
+
+  return (
+    <form role="search" className={styles.search} onSubmit={submit}>
+      <div className={styles.field}>
+        <input
+          className={ui.input}
+          name="q"
+          type="search"
+          value={draft}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={`Search ${siteNames[site]}`}
+          aria-label={`Search ${siteNames[site]}`}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={shown}
+          aria-controls={listId}
+          aria-activedescendant={shown && active >= 0 ? optionId(active) : undefined}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setOpen(true);
+            setActive(-1);
+          }}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={onKeyDown}
+        />
+        <div
+          id={listId}
+          role="listbox"
+          aria-label="Suggestions"
+          className={styles.list}
+          hidden={!shown}
+          // Keeps the focus in the field, so a click on a row is not lost to its blur.
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {found.map(({ series, alias }, index) => {
+            return (
+              <Link
+                key={series.slug}
+                id={optionId(index)}
+                role="option"
+                aria-selected={index === active}
+                tabIndex={-1}
+                className={styles.option}
+                to={`/series/${series.site}/${series.slug}`}
+                onClick={() => setOpen(false)}
+                onPointerEnter={() => pick(index)}
+              >
+                <span className={styles.initial} aria-hidden="true">
+                  {series.title.charAt(0)}
+                </span>
+                <span className={styles.names}>
+                  <span className={styles.title}>
+                    <Marked text={series.title} typed={typed} />
+                  </span>
+                  {alias && (
+                    <span className={styles.alias}>
+                      <Marked text={alias} typed={typed} />
+                    </span>
+                  )}
+                </span>
+                {series.downloaded && <Check label="Already downloaded" />}
+              </Link>
+            );
+          })}
+          {found.length === 0 && (
+            <div className={styles.status}>
+              {catalog.isPending
+                ? "Loading titles…"
+                : catalog.isError
+                  ? "Suggestions are unavailable right now."
+                  : `No title matches “${typed}”.`}
+            </div>
+          )}
+          <button
+            type="submit"
+            id={optionId(allRow)}
+            role="option"
+            aria-selected={active === allRow}
+            tabIndex={-1}
+            className={`${styles.option} ${styles.all}`}
+            onPointerEnter={() => pick(allRow)}
+          >
+            <span className={styles.allIcon} aria-hidden="true">
+              ⏎
+            </span>
+            <span className={styles.title}>
+              All results for “<strong>{typed}</strong>”
+            </span>
+          </button>
+        </div>
+      </div>
+      <button className={ui.primary}>Search</button>
+      {children}
+      <div className={styles.announce} aria-live="polite">
+        {shown && !catalog.isPending ? `${found.length} suggestions` : ""}
+      </div>
+    </form>
+  );
+}
+
+/** `text` with the part that was typed in bold. */
+function Marked({ text, typed }: { text: string; typed: string }) {
+  const [before, match, after] = highlight(text, typed);
+  return (
+    <>
+      {before}
+      {match && <mark className={styles.match}>{match}</mark>}
+      {after}
+    </>
+  );
+}

@@ -1,0 +1,149 @@
+.search {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  max-width: 640px;
+  margin: 20px auto 8px;
+}
+
+/* The field and its suggestions, which hang below it over the page. */
+.field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+}
+
+.list[hidden] {
+  display: none;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--text);
+  font: 400 var(--size-m) / 1.35 var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Hovered and picked by the keyboard look the same: one row is picked at a time. */
+.option[aria-selected="true"] {
+  background: var(--hover);
+}
+
+.initial {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-cover);
+  background: var(--hover);
+  color: var(--text-2);
+  font: 600 var(--size-s) / 1 var(--font);
+}
+
+.option[aria-selected="true"] .initial {
+  background: var(--line);
+}
+
+.names {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.title,
+.alias {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alias {
+  color: var(--text-3);
+  font-size: var(--size-xs);
+}
+
+/* What was typed: brighter, not coloured, so the accent keeps meaning "picked". */
+.match {
+  background: none;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.option .title {
+  color: var(--text-2);
+}
+
+.option[aria-selected="true"] .title {
+  color: var(--text);
+}
+
+.all {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 calc(var(--radius) - 2px) calc(var(--radius) - 2px);
+  font-size: var(--size-s);
+}
+
+.all strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.allIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+}
+
+.status {
+  padding: 10px;
+  color: var(--text-3);
+  font-size: var(--size-s);
+}
+
+/* Read out, not shown. */
+.announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .search {
+    flex-wrap: wrap;
+  }
+
+  .field {
+    flex-basis: 100%;
+  }
+}

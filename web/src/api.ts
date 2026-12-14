@@ -10,6 +10,8 @@ export interface SeriesSummary {
   cover_url: string | null;
   /** At least one episode is in a library. */
   downloaded?: boolean;
+  /** Other names of the series; only the full list of a site has them. */
+  aliases?: string[];
 }
 
 export interface Series {

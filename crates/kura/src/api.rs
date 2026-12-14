@@ -94,6 +94,7 @@ fn router(core: Arc<Core>) -> Router {
         .route("/genres/{site}", get(genres))
         .route("/genres/{site}/{genre}", get(by_genre))
         .route("/random/{site}", get(random))
+        .route("/catalog/{site}", get(catalog))
         .route("/series/{site}/{slug}", get(series))
         .route("/series/{site}/{slug}/seasons/{season}", get(episodes))
         .route("/series/{site}/{slug}/downloaded", get(downloaded))
@@ -1100,6 +1101,15 @@ async fn random(
     Path(site): Path<SiteId>,
 ) -> ApiResult<Json<SeriesSummary>> {
     Ok(Json(core.random(site).await?))
+}
+
+/// Every series of a site with its other names, for the suggestions while typing.
+async fn catalog(
+    State(core): App,
+    _: Session,
+    Path(site): Path<SiteId>,
+) -> ApiResult<Json<Vec<SeriesSummary>>> {
+    Ok(Json(core.catalog_list(site).await?))
 }
 
 async fn series(

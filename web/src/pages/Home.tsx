@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   api,
@@ -14,6 +14,7 @@ import {
 import { Flag } from "../Flag";
 import ui from "../ui.module.css";
 import styles from "./Home.module.css";
+import { SearchBox, searchQuery } from "./SearchBox";
 import { SeriesGrid } from "./SeriesGrid";
 
 /** Two rows on a wide screen. */
@@ -28,15 +29,16 @@ export function Home() {
   const term = params.get("q") ?? "";
   const genre = params.get("genre") ?? "";
 
-  const list = (key: string, path: string, on = true) => ({
+  const list = (key: string, path: string) => ({
     queryKey: [key, site, path],
     queryFn: () => api<SeriesSummary[]>(path),
-    enabled: site !== undefined && on,
+    enabled: site !== undefined,
     staleTime: 10 * 60_000,
   });
-  const results = useQuery(
-    list("search", `/search?site=${site}&q=${encodeURIComponent(term)}`, term !== ""),
-  );
+  const results = useQuery({
+    ...searchQuery(site, term),
+    enabled: site !== undefined && term !== "",
+  });
   const inGenre = useInfiniteQuery({
     queryKey: ["genre", site, genre],
     queryFn: ({ pageParam }) =>
@@ -67,11 +69,6 @@ export function Home() {
     setParams(Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== "")));
   }
 
-  function onSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    show({ q: String(new FormData(event.currentTarget).get("q")).trim() });
-  }
-
   if (status.isSuccess && site === undefined) {
     return (
       <>
@@ -100,18 +97,13 @@ export function Home() {
         ))}
       </div>
 
-      <form role="search" className={styles.search} onSubmit={onSearch}>
-        <input
-          // Remounts when the term changes elsewhere, e.g. with the back button.
-          key={`${site}/${term}`}
-          className={ui.input}
-          name="q"
-          type="search"
-          defaultValue={term}
-          placeholder={`Search ${siteNames[site]}`}
-          aria-label={`Search ${siteNames[site]}`}
-        />
-        <button className={ui.primary}>Search</button>
+      <SearchBox
+        // Starts over when the term changes elsewhere, e.g. with the back button.
+        key={`${site}/${term}`}
+        site={site}
+        term={term}
+        onSearch={(q) => show({ q })}
+      >
         <button
           type="button"
           className={ui.button}
@@ -120,7 +112,7 @@ export function Home() {
         >
           Random
         </button>
-      </form>
+      </SearchBox>
       {random.isError && (
         <p className={ui.error} role="alert">
           {random.error.message}

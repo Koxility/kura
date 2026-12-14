@@ -213,8 +213,12 @@ pub struct Core {
     /// Wakes the worker loop: something was queued, a download ended or settings changed.
     wake: Notify,
     running: Mutex<HashMap<i64, AbortHandle>>,
-    /// Every series of a site, kept for the random pick.
+    /// Every series of a site, kept for the random pick and the search suggestions.
     catalogs: Mutex<HashMap<SiteId, Catalog>>,
+    /// Held per site while its full list is fetched, so callers at the same time share one fetch.
+    catalog_fetch: Mutex<HashMap<SiteId, Arc<tokio::sync::Mutex<()>>>>,
+    /// Recent search results per site and query, as the site gave them.
+    searches: Mutex<HashMap<(SiteId, String), KeptSearch>>,
     sync: Mutex<sync::SyncState>,
     /// Held for an Auto-Sync run, so a second one waits instead of running alongside.
     sync_lock: tokio::sync::Mutex<()>,
@@ -250,6 +254,9 @@ pub struct Core {
 /// When a site's full list was fetched, and the list.
 type Catalog = (Instant, Arc<Vec<SeriesSummary>>);
 
+/// When a search was made, and what it found.
+type KeptSearch = (Instant, Vec<SeriesSummary>);
+
 /// How often one link is tried before the next hoster or language gets its turn. Every try
 /// asks the hoster for the stream again: its addresses expire and name one server, so a
 /// stream that answers 404 or stalls often works from a fresh address.
@@ -283,8 +290,15 @@ pub const MOST_EPISODES: usize = 5000;
 const HIGHEST_SEASON: u32 = 1000;
 const HIGHEST_EPISODE: u32 = 100_000;
 
-/// The full lists are megabytes of HTML, so one fetch serves an hour of random picks.
+/// The full lists are megabytes of HTML, so one fetch serves an hour of random picks and
+/// suggestions.
 const CATALOG_TTL: Duration = Duration::from_secs(60 * 60);
+
+/// A search is asked again after this long; until then the same query answers from memory.
+const SEARCH_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// Most searches kept at once.
+const SEARCHES_KEPT: usize = 256;
 
 impl Core {
     pub fn new(
@@ -302,6 +316,8 @@ impl Core {
             wake: Notify::new(),
             running: Mutex::default(),
             catalogs: Mutex::default(),
+            catalog_fetch: Mutex::default(),
+            searches: Mutex::default(),
             sync: Mutex::default(),
             sync_lock: tokio::sync::Mutex::new(()),
             sync_wake: Notify::new(),
@@ -356,6 +372,9 @@ impl Core {
         if query.is_empty() {
             return Ok(Vec::new());
         }
+        if let Some(site) = only {
+            return self.marked(self.search_kept(site, query).await?);
+        }
         let disabled = self.store.settings()?.disabled_sites;
         let searches: Vec<_> = self
             .sites
@@ -383,6 +402,60 @@ impl Core {
         match failure {
             Some(err) if found.is_empty() => Err(err.into()),
             _ => self.marked(found),
+        }
+    }
+
+    /// One site's results for `query`, from memory while they are fresh. Queries that differ
+    /// only in case and spacing share their results.
+    async fn search_kept(&self, site: SiteId, query: &str) -> Result<Vec<SeriesSummary>> {
+        let key = (
+            site,
+            query
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase(),
+        );
+        let lock = || self.searches.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, found)) = lock().get(&key)
+            && at.elapsed() < SEARCH_TTL
+        {
+            return Ok(found.clone());
+        }
+        let found = self.site(site)?.search(query).await?;
+        let mut kept = lock();
+        kept.retain(|_, (at, _)| at.elapsed() < SEARCH_TTL);
+        if kept.len() >= SEARCHES_KEPT
+            && let Some(oldest) = kept
+                .iter()
+                .min_by_key(|(_, (at, _))| *at)
+                .map(|(k, _)| k.clone())
+        {
+            kept.remove(&oldest);
+        }
+        kept.insert(key, (Instant::now(), found.clone()));
+        Ok(found)
+    }
+
+    /// Every series of a site with its other names, for suggestions while typing; marked
+    /// with what is already in a library.
+    pub async fn catalog_list(&self, site: SiteId) -> Result<Vec<SeriesSummary>> {
+        self.marked(self.catalog(site).await?.as_ref().clone())
+    }
+
+    /// Fetches the full list of every enabled site in the background, so the first
+    /// suggestions need not wait for it.
+    pub fn warm_catalogs(self: &Arc<Self>) {
+        let Ok(sites) = self.enabled_sites() else {
+            return;
+        };
+        for site in sites {
+            let core = self.clone();
+            tokio::spawn(async move {
+                if let Err(err) = core.catalog(site).await {
+                    tracing::warn!("could not fetch the full list of {site:?}: {err}");
+                }
+            });
         }
     }
 
@@ -439,18 +512,30 @@ impl Core {
     pub(crate) async fn catalog(&self, site: SiteId) -> Result<Arc<Vec<SeriesSummary>>> {
         let source = self.site(site)?;
         let lock = || self.catalogs.lock().unwrap_or_else(PoisonError::into_inner);
-        let kept = lock().get(&site).cloned();
-        let catalog = match kept {
-            Some((fetched, catalog)) if fetched.elapsed() < CATALOG_TTL => catalog,
-            _ => {
-                let catalog = Arc::new(source.all().await?);
-                if catalog.is_empty() {
-                    return Err(SiteError::Layout("series list").into());
-                }
-                lock().insert(site, (Instant::now(), catalog.clone()));
-                catalog
-            }
+        let fresh = || match lock().get(&site) {
+            Some((fetched, catalog)) if fetched.elapsed() < CATALOG_TTL => Some(catalog.clone()),
+            _ => None,
         };
+        if let Some(catalog) = fresh() {
+            return Ok(catalog);
+        }
+        // One fetch at a time per site; whoever waited finds the list the first one kept.
+        let turn = self
+            .catalog_fetch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(site)
+            .or_default()
+            .clone();
+        let _turn = turn.lock().await;
+        if let Some(catalog) = fresh() {
+            return Ok(catalog);
+        }
+        let catalog = Arc::new(source.all().await?);
+        if catalog.is_empty() {
+            return Err(SiteError::Layout("series list").into());
+        }
+        lock().insert(site, (Instant::now(), catalog.clone()));
         Ok(catalog)
     }
 

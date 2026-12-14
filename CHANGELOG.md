@@ -4,6 +4,16 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+Search suggests titles while you type, without waiting for the site.
+
+### Added
+
+- **Live suggestions under the search field.** As you type, Kura suggests up to eight titles from the site's full list, also by their other names (Japanese, German, English), with the typed part in bold and a check on what is already downloaded. A click, or Enter on a row picked with the arrow keys, opens the title; Enter otherwise, or the last row, shows every result of the site as before. Escape closes the list. Kura fetches the full lists at start and keeps them for an hour (`GET /catalog/{site}`), so suggestions come from the browser's memory in a few milliseconds instead of a request to the site.
+
+### Changed
+
+- **Search answers faster.** A search on one site is kept for 5 minutes, so the same query, in any case and spacing, answers at once. The full results load in the background when typing pauses, and a picked suggestion's page loads while it is picked, so Enter shows them at once.
+
 ## [1.7.1] - 2026-12-07
 
 Pelagica's link to a title opens the title in Kura, also before it is requested.

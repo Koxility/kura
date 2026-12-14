@@ -85,6 +85,9 @@ pub struct SeriesSummary {
     /// Set by the core when at least one episode is in a library.
     #[serde(default)]
     pub downloaded: bool,
+    /// Other names of the series, as the site's full list gives them; empty elsewhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

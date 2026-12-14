@@ -117,6 +117,7 @@ fn parse_cards(html: &str, css: &'static str) -> Vec<SeriesSummary> {
         let summary = (|| {
             Some(SeriesSummary {
                 downloaded: false,
+                aliases: Vec::new(),
                 site: SiteId::SerienStream,
                 slug: slug_from(card.value().attr("href")?, SERIES)?,
                 title: first_attr(card, "img[alt]", "alt")?.to_owned(),
@@ -143,6 +144,7 @@ fn parse_latest(html: &str) -> Vec<SeriesSummary> {
         let slug = check_slug(path.split('/').next()?).ok()?;
         Some(SeriesSummary {
             downloaded: false,
+            aliases: Vec::new(),
             site: SiteId::SerienStream,
             slug: slug.to_owned(),
             title: text(link),
@@ -169,16 +171,21 @@ fn parse_genres(html: &str) -> Vec<Genre> {
     genres
 }
 
+/// Each entry carries its other names, separated by commas, in `data-search`.
 fn parse_all(html: &str) -> Vec<SeriesSummary> {
     let doc = Html::parse_document(html);
-    let selector = sel(".series-item a[href]");
-    let links = doc.select(&selector);
-    unique(links.filter_map(|link| {
+    let selector = sel(".series-item");
+    let items = doc.select(&selector);
+    unique(items.filter_map(|item| {
+        let link = item.select(&sel("a[href]")).next()?;
+        let title = text(link);
+        let aliases = crate::aliases(item.value().attr("data-search").unwrap_or_default(), &title);
         Some(SeriesSummary {
             downloaded: false,
+            aliases,
             site: SiteId::SerienStream,
             slug: slug_from(link.value().attr("href")?, SERIES)?,
-            title: text(link),
+            title,
             cover_url: None,
         })
     }))
@@ -212,6 +219,7 @@ fn parse_series(slug: &str, html: &str) -> Result<Series> {
     Ok(Series {
         summary: SeriesSummary {
             downloaded: false,
+            aliases: Vec::new(),
             site: SiteId::SerienStream,
             slug: slug.to_owned(),
             title,
