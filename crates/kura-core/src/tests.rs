@@ -56,6 +56,7 @@ impl Site for FakeSite {
         Ok(Series {
             summary: SeriesSummary {
                 downloaded: false,
+                aliases: Vec::new(),
                 site: SiteId::AniWorld,
                 slug: slug.to_owned(),
                 title: "Lantern: Road?".to_owned(),
@@ -889,6 +890,31 @@ async fn random_picks_from_the_full_list() {
 }
 
 #[tokio::test]
+async fn a_search_answers_from_memory_while_fresh() {
+    let s = setup(Vec::new(), 1);
+    let found = s.core.search("Lantern  Road", Some(SiteId::AniWorld)).await;
+    assert_eq!(found.unwrap().len(), 1);
+
+    // Plants a marker in what was kept: the same query, spaced and cased otherwise, finds it.
+    let key = (SiteId::AniWorld, "lantern road".to_owned());
+    s.core.searches.lock().unwrap().get_mut(&key).unwrap().1[0].title = "From memory".to_owned();
+    let again = s
+        .core
+        .search(" lantern road ", Some(SiteId::AniWorld))
+        .await;
+    assert_eq!(again.unwrap()[0].title, "From memory");
+
+    // Once stale, the site is asked again.
+    s.core.searches.lock().unwrap().get_mut(&key).unwrap().0 = Instant::now() - SEARCH_TTL;
+    let fresh = s.core.search("lantern road", Some(SiteId::AniWorld)).await;
+    assert_eq!(fresh.unwrap()[0].title, "Lantern: Road?");
+
+    // The full list for suggestions comes from the kept catalog.
+    let list = s.core.catalog_list(SiteId::AniWorld).await.unwrap();
+    assert_eq!(list.len(), 1);
+}
+
+#[tokio::test]
 async fn search_survives_one_failing_site() {
     let s = setup(Vec::new(), 1);
     let found = s.core.search(" lantern ", None).await.unwrap();
@@ -1416,6 +1442,7 @@ async fn downloaded_titles_and_episodes_are_found_by_database_id_and_name() {
 
     let summary = |slug: &str, title: &str| SeriesSummary {
         downloaded: false,
+        aliases: Vec::new(),
         site: SiteId::AniWorld,
         slug: slug.to_owned(),
         title: title.to_owned(),
@@ -1450,6 +1477,7 @@ async fn deleted_files_are_no_longer_downloaded() {
     };
     let summary = |slug: &str, title: &str| SeriesSummary {
         downloaded: false,
+        aliases: Vec::new(),
         site: SiteId::AniWorld,
         slug: slug.to_owned(),
         title: title.to_owned(),

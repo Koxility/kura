@@ -78,6 +78,8 @@ async fn serve() -> anyhow::Result<()> {
     core.set_data_dir(data.clone());
     // Asks GitHub for a newer release now, so the top bar can show it from the first page.
     core.newer_release();
+    // Fetches the sites' full lists now, so search suggestions are ready from the first page.
+    core.warm_catalogs();
 
     let listen = listen_address();
     let listener = tokio::net::TcpListener::bind(&listen)

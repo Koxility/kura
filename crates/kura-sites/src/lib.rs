@@ -126,6 +126,25 @@ pub fn same_title(a: &str, b: &str) -> bool {
     !a.is_empty() && a == title_key(b)
 }
 
+/// The names of a `data-search` list, comma-separated, that say more than `title`: each
+/// once, trimmed. A name of only the title's words, as "one piece one piece" for "One Piece",
+/// finds nothing the title does not.
+fn aliases(list: &str, title: &str) -> Vec<String> {
+    let title = title_key(title);
+    let words: Vec<&str> = title.split(' ').collect();
+    let mut found: Vec<String> = Vec::new();
+    for alias in list.split(',').map(str::trim) {
+        let key = title_key(alias);
+        let new = key
+            .split(' ')
+            .any(|word| !word.is_empty() && !words.contains(&word));
+        if new && found.iter().all(|old| !same_title(old, alias)) {
+            found.push(alias.to_owned());
+        }
+    }
+    found
+}
+
 fn title_key(title: &str) -> String {
     title
         .to_lowercase()
@@ -314,6 +333,13 @@ mod tests {
         assert!(same_title("Re:Zero", "re zero"));
         assert!(!same_title("Re:Zero", "Re:Zero 2"));
         assert!(!same_title("", " - "));
+    }
+
+    #[test]
+    fn other_names_say_more_than_the_title() {
+        let list = " one piece one piece, 海贼王, wan pisu, Wan Pisu,, piece";
+        assert_eq!(aliases(list, "One Piece"), ["海贼王", "wan pisu"]);
+        assert!(aliases("", "One Piece").is_empty());
     }
 
     #[test]

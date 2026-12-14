@@ -6,13 +6,6 @@
   line-height: 1;
 }
 
-.search {
-  display: flex;
-  gap: 8px;
-  max-width: 640px;
-  margin: 20px auto 8px;
-}
-
 .genre {
   margin-top: 28px;
 }
@@ -61,10 +54,6 @@
 }
 
 @media (max-width: 720px) {
-  .search {
-    flex-wrap: wrap;
-  }
-
   .episode {
     grid-template-columns: 64px auto minmax(0, 1fr);
     gap: 4px 12px;

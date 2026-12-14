@@ -347,6 +347,7 @@ fn parse_cards(html: &str, css: &'static str) -> Vec<SeriesSummary> {
     unique(doc.select(&sel(css)).filter_map(|card| {
         Some(SeriesSummary {
             downloaded: false,
+            aliases: Vec::new(),
             site: SiteId::AniWorld,
             slug: series_slug(card.value().attr("href")?)?,
             title: first_attr(card, "img[alt]", "alt")
@@ -372,6 +373,7 @@ fn parse_latest(html: &str) -> Vec<SeriesSummary> {
             .filter_map(|poster| {
                 Some(SeriesSummary {
                     downloaded: false,
+                    aliases: Vec::new(),
                     site: SiteId::AniWorld,
                     slug: series_slug(poster.value().attr("href")?)?,
                     title: first_text(poster, ".v2-poster__title")?,
@@ -410,16 +412,21 @@ fn parse_genre_page(html: &str, page: u32) -> Vec<SeriesSummary> {
     parse_cards(html, "a.show-card")
 }
 
+/// Each entry carries its other names, separated by commas, in `data-search`.
 fn parse_all(html: &str) -> Vec<SeriesSummary> {
     let doc = Html::parse_document(html);
-    let selector = sel(".series-item a[href]");
-    let links = doc.select(&selector);
-    unique(links.filter_map(|link| {
+    let selector = sel(".series-item");
+    let items = doc.select(&selector);
+    unique(items.filter_map(|item| {
+        let link = item.select(&sel("a[href]")).next()?;
+        let title = text(link);
+        let aliases = crate::aliases(item.value().attr("data-search").unwrap_or_default(), &title);
         Some(SeriesSummary {
             downloaded: false,
+            aliases,
             site: SiteId::AniWorld,
             slug: slug_from(link.value().attr("href")?, SERIES)?,
-            title: text(link),
+            title,
             cover_url: None,
         })
     }))
@@ -443,6 +450,7 @@ fn parse_aliases(html: &str, title: &str) -> Vec<SeriesSummary> {
         }
         Some(SeriesSummary {
             downloaded: false,
+            aliases: Vec::new(),
             site: SiteId::AniWorld,
             slug: slug_from(link.value().attr("href")?, SERIES)?,
             title: name,
@@ -480,6 +488,7 @@ fn parse_series(slug: &str, html: &str) -> Result<Series> {
     Ok(Series {
         summary: SeriesSummary {
             downloaded: false,
+            aliases: Vec::new(),
             site: SiteId::AniWorld,
             slug: slug.to_owned(),
             title,
@@ -793,6 +802,13 @@ mod tests {
                 ("quiet-harbor".to_owned(), "Quiet Harbor".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn full_list_carries_other_names_but_not_the_title() {
+        let all = parse_all(include_str!("../fixtures/aniworld_all.html"));
+        let aliases: Vec<_> = all.iter().map(|series| series.aliases.clone()).collect();
+        assert_eq!(aliases, [vec!["laternenweg".to_owned()], vec![]]);
     }
 
     #[test]
