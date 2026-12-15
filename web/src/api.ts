@@ -389,15 +389,21 @@ export async function api<T>(path: string, method = "GET", body?: unknown): Prom
   return data as T;
 }
 
+export interface QueueView {
+  paused: boolean;
+  jobs: Job[];
+}
+
 export const jobsQuery = {
   queryKey: ["queue"],
-  queryFn: () => api<Job[]>("/queue"),
-  // Live events keep the queue current; this catches what they miss while something is
-  // downloading or waiting, e.g. behind a proxy that holds events back.
-  refetchInterval: (query: { state: { data?: Job[] } }) =>
-    query.state.data?.some((job) => job.state === "queued" || job.state === "running")
+  queryFn: () => api<QueueView>("/queue/view"),
+  // Fallback when a proxy buffers events. A paused queue can still be draining.
+  refetchInterval: (query: { state: { data?: QueueView } }) => {
+    const view = query.state.data;
+    return view?.jobs.some((job) => job.state === "running" || (!view.paused && job.state === "queued"))
       ? 5_000
-      : false,
+      : 30_000;
+  },
 };
 export const statusQuery = {
   queryKey: ["status"],

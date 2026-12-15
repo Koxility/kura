@@ -1,41 +1,171 @@
-.group {
-  list-style: none;
+.header,
+.tools,
+.filters,
+.totals,
+.controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.header {
+  justify-content: space-between;
+}
+
+.overview,
+.feedback {
+  margin: 8px 0 20px;
+  color: var(--text-2);
+  font-size: var(--size-s);
+}
+
+.filters {
+  gap: 0 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.filters button,
+.toggle {
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: 500 var(--size-m) / 1.5 var(--font);
+  cursor: pointer;
+}
+
+.filters button {
+  border-bottom: 2px solid transparent;
+}
+
+.filters button span,
+.totals {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--size-s);
+}
+
+.filters button:hover,
+.filters button[aria-pressed="true"],
+.toggle:hover .title,
+.link:hover {
+  color: var(--accent);
+}
+
+.filters button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+.tools {
+  margin: 16px 0 24px;
+}
+
+.tools input {
+  flex: 1;
+  max-width: 380px;
+  min-width: 160px;
+}
+
+.tools select {
+  margin-right: auto;
+}
+
+.line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .toggle {
-  flex: none;
-  width: 24px;
+  display: flex;
+  gap: 10px;
   padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-3);
-  font-size: var(--size-xs);
-  cursor: pointer;
+  text-align: left;
 }
 
 .title {
-  padding: 0;
-  border: 0;
-  background: transparent;
   color: var(--text);
-  font: 500 var(--size-m) / 1.5 var(--font);
-  text-align: left;
-  cursor: pointer;
+  overflow-wrap: anywhere;
+  font-weight: 600;
 }
 
-/* One line, however many episodes run at once; the full text is in the tooltip. */
+.link {
+  color: var(--text-2);
+  font-size: var(--size-s);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--text-3);
+}
+
+.totals {
+  color: var(--text-2);
+  gap: 4px 12px;
+}
+
+.detail {
+  grid-column: 1 / 3;
+  min-width: 0;
+}
+
+.controls {
+  justify-content: flex-end;
+}
+
+.controls:empty {
+  display: none;
+}
+
+.detail:has(+ .controls:empty),
+.detail:last-child {
+  grid-column: 1 / -1;
+}
+
+.strip {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.strip > span {
+  flex: 1;
+  background: var(--line);
+  overflow: hidden;
+  border-radius: 1px;
+}
+
+.strip > span > span {
+  display: block;
+  background: var(--accent);
+  height: 100%;
+}
+
+.strip [data-state="done"] {
+  background: var(--ok);
+}
+.strip [data-state="failed"] {
+  background: var(--bad);
+}
+.strip [data-state="cancelled"] {
+  background: var(--text-3);
+}
+
 .summary {
-  margin: 2px 0 0;
+  margin: 6px 0 0;
   overflow: hidden;
   font-size: var(--size-s);
+  color: var(--text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The episodes of an opened title, indented under it. */
 .episodes {
   margin: 0;
-  padding: 0 0 0 40px;
+  padding: 0 0 0 24px;
   list-style: none;
   font-size: var(--size-s);
 }
@@ -43,17 +173,35 @@
 .episodes > li {
   padding: 8px 0;
 }
-
 .message > p {
   margin: 0;
 }
 
-/* Phones: code, language, state and button on one line; the error or the speed below. */
-@media (max-width: 720px) {
+@media (max-width: 850px) {
+  .line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .totals,
+  .detail,
+  .controls {
+    grid-column: 1 / -1;
+  }
+  .controls {
+    justify-content: flex-start;
+  }
+  .filters {
+    gap: 0 12px;
+  }
+  .filters button {
+    font-size: var(--size-s);
+  }
   .episodes {
     padding-left: 0;
   }
-
+  .episodes > li {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
   .message:not(:empty),
   .stats {
     order: 1;

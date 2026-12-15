@@ -1,3 +1,4 @@
+import { useLiveQueue } from "./queue/useLiveQueue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
@@ -5,8 +6,6 @@ import {
   type Account,
   accountQuery,
   api,
-  type Job,
-  type LiveEvent,
   requestsQuery,
   type Status,
   statusQuery,
@@ -313,110 +312,4 @@ function Pages({ needsLibrary, user }: { needsLibrary: boolean; user: User }) {
       </Routes>
     </>
   );
-}
-
-/** The download speed is the average over this many milliseconds. */
-const SPEED_WINDOW = 10_000;
-/** No speed is shown before the reports span this long. */
-const SPEED_MIN_SPAN = 2_000;
-
-/** Keeps the cached queue current from the server's event stream. */
-function useLiveQueue() {
-  const client = useQueryClient();
-  useEffect(() => {
-    // Recent byte counts per download. ffmpeg writes a stream part by part, so two reports in
-    // a row often show the same count; the speed is taken over several seconds instead.
-    const seen = new Map<number, { bytes: number; at: number }[]>();
-    let source: EventSource | undefined;
-    let reconnect: number | undefined;
-    const refresh = () => {
-      client.invalidateQueries({ queryKey: ["queue"] });
-      client.invalidateQueries({ queryKey: ["requests"] });
-      // A finished download changes what shows as downloaded.
-      client.invalidateQueries({ queryKey: ["downloaded"] });
-    };
-    const connect = () => {
-      window.clearTimeout(reconnect);
-      source?.close();
-      source = new EventSource("/api/v1/events");
-      // Events sent while the stream was down are lost, e.g. while a phone slept or the tab
-      // was in the background, so every new connection reads everything live again.
-      source.onopen = () => {
-        seen.clear();
-        refresh();
-      };
-      // The browser reconnects by itself after a dropped connection, but gives up for good
-      // when the server answers with an error, e.g. a proxy while Kura restarts.
-      source.onerror = () => {
-        if (source?.readyState !== EventSource.CLOSED) return;
-        window.clearTimeout(reconnect);
-        reconnect = window.setTimeout(connect, 5000);
-      };
-      source.onmessage = onMessage;
-    };
-    const disconnect = () => {
-      window.clearTimeout(reconnect);
-      source?.close();
-      source = undefined;
-    };
-    // A browser keeps only six connections to a server over plain HTTP. A stream held open by
-    // every background tab leaves none for loading pages, so only a visible tab listens.
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        if (!source) connect();
-      } else {
-        disconnect();
-      }
-    };
-    const onMessage = (message: MessageEvent<string>) => {
-      const event = JSON.parse(message.data) as LiveEvent;
-      if (event.type === "queue_changed") {
-        client.invalidateQueries({ queryKey: ["queue"] });
-        client.invalidateQueries({ queryKey: ["downloaded"] });
-        return;
-      }
-      if (event.type === "requests_changed") {
-        client.invalidateQueries({ queryKey: ["requests"] });
-        return;
-      }
-      const now = performance.now();
-      let samples = seen.get(event.id) ?? [];
-      // Fewer bytes than before: a new try started from nothing.
-      const restarted = samples.length > 0 && event.bytes < samples[samples.length - 1].bytes;
-      if (restarted) samples = [];
-      samples.push({ bytes: event.bytes, at: now });
-      samples = samples.filter((sample) => now - sample.at <= SPEED_WINDOW);
-      seen.set(event.id, samples);
-      const oldest = samples[0];
-      const speed =
-        now - oldest.at >= SPEED_MIN_SPAN
-          ? ((event.bytes - oldest.bytes) * 1000) / (now - oldest.at)
-          : undefined;
-      const jobs = client.getQueryData<Job[]>(["queue"]);
-      const job = jobs?.find((job) => job.id === event.id);
-      // Progress for a download the page does not show as running means a change was missed.
-      if (jobs && job?.state !== "running") {
-        client.invalidateQueries({ queryKey: ["queue"] });
-        return;
-      }
-      client.setQueryData<Job[]>(["queue"], (jobs) =>
-        jobs?.map((job) =>
-          job.id === event.id
-            ? {
-                ...job,
-                progress: event.fraction,
-                bytes: event.bytes,
-                speed: restarted ? undefined : (speed ?? job.speed),
-              }
-            : job,
-        ),
-      );
-    };
-    if (document.visibilityState === "visible") connect();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      disconnect();
-    };
-  }, [client]);
 }
