@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { api } from "../api";
 import ui from "../ui.module.css";
 import styles from "./Auth.module.css";
-import { KanjiAnchor } from "../fx/AsciiBackdrop";
+import { flyAway, KanjiAnchor } from "../fx/AsciiBackdrop";
 import { Decode } from "../fx/Decode";
 
 /** First-run setup or login; both take a name and a password. With a mail server set up, the
@@ -24,10 +24,16 @@ function Login({
   onForgot: () => void;
 }) {
   const client = useQueryClient();
+  const [leaving, setLeaving] = useState(false);
   const submit = useMutation({
     mutationFn: (form: { name: string; password: string; code?: string }) =>
       api(setup ? "/setup" : "/login", "POST", form),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["status"] }),
+    // In: the kanji flies towards you while the form fades, then Kura opens.
+    onSuccess: async () => {
+      setLeaving(true);
+      await flyAway();
+      await client.invalidateQueries({ queryKey: ["status"] });
+    },
   });
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -42,8 +48,8 @@ function Login({
 
   return (
     <main className={styles.page}>
-      <form className={styles.form} onSubmit={onSubmit}>
-        <KanjiAnchor className={styles.art} />
+      <form className={styles.form} onSubmit={onSubmit} data-leaving={leaving}>
+        <KanjiAnchor className={styles.art} intro />
         <Decode as="h1" text={setup ? "Set up Kura" : "Kura"} />
         <p className={ui.lead}>
           {setup

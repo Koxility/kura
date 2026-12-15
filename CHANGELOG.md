@@ -4,6 +4,16 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-15
+
+Smoother ASCII, a login that flies in, and the connections to other services in one place.
+
+### Changed
+
+- **The ASCII background runs at your display's own rate.** The dot around the pointer and the kanji follow the pointer and the page every frame, also at 144 or 240 Hz, instead of 30 times a second, so nothing trails or judders while you move or scroll. The slow drift of the dust keeps its pace; it is drawn anew a little at a time, so no single frame carries all of it.
+- **Logging in flies.** On the login page the kanji flies in from afar; once the login goes through it flies towards you while the form fades, and Kura opens.
+- **Settings → Connections** holds Jellyfin, Seerr and AniWorld. *Pelagica* is called *Seerr* now, after the server Kura plays for Pelagica. Old links to these settings lead to their new place.
+
 ## [1.9.0] - 2026-12-15
 
 A new look with an animated ASCII background, covers in the search suggestions, and each title's trailer for Jellyfin.
@@ -509,7 +519,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/Koxility/kura/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/Koxility/kura/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Koxility/kura/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/Koxility/kura/compare/v1.7.0...v1.7.1

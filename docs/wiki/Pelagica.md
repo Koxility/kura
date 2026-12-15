@@ -4,9 +4,9 @@
 
 ## Set up
 
-1. Set up Jellyfin in Kura (*Settings → Jellyfin*): address and API key. Jellyfin checks the logins and tells Kura what each person has and watched.
+1. Set up Jellyfin in Kura (*Settings → Connections → Jellyfin*): address and API key. Jellyfin checks the logins and tells Kura what each person has and watched.
 2. Get a TMDB API key: create an account on [themoviedb.org](https://www.themoviedb.org/), then *Settings → API*. Either the API key (v3) or the read access token (v4) works.
-3. In Kura, *Settings → Pelagica*: tick *Answer as a Seerr server*, paste the key, *Test key*, *Save*.
+3. In Kura, *Settings → Connections → Seerr*: tick *Answer as a Seerr server*, paste the key, *Test key*, *Save*.
 4. In Pelagica, enter Kura's address as the Seerr server, the one you open Kura under, e.g. `https://kura.example.org`. Pelagica's server, not the browser, talks to Kura, so it must reach that address.
 
 ## What people see
