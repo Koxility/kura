@@ -1,12 +1,27 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { api, type CalendarDay, type CalendarEntry, type Language, statusQuery } from "../api";
+import {
+  api,
+  type CalendarDay,
+  type CalendarEntry,
+  type Language,
+  statusQuery,
+  coverSrc,
+} from "../api";
 import { Flag } from "../Flag";
 import ui from "../ui.module.css";
 import { Decode } from "../fx/Decode";
 import styles from "./Calendar.module.css";
 
-const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const weekdays = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+];
 
 /** One card: an episode with every language it comes out in at that time. */
 interface Card extends Omit<CalendarEntry, "language"> {
@@ -37,17 +52,22 @@ export function CalendarPage() {
     <>
       <Decode as="h1" text="Calendar" />
       <p className={ui.lead}>
-        When new episodes come out on AniWorld. Times are approximate and in German time.
+        When new episodes come out on AniWorld. Times are approximate and in
+        German time.
       </p>
       {status.isSuccess && !enabled && (
-        <p className={ui.notice}>AniWorld is switched off, and only AniWorld has a calendar.</p>
+        <p className={ui.notice}>
+          AniWorld is switched off, and only AniWorld has a calendar.
+        </p>
       )}
       {calendar.isError && (
         <p className={ui.error} role="alert">
           {calendar.error.message}
         </p>
       )}
-      {calendar.isPending && enabled && <p className={ui.notice}>Loading the calendar…</p>}
+      {calendar.isPending && enabled && (
+        <p className={ui.notice}>Loading the calendar…</p>
+      )}
 
       {days.length > 0 && (
         <>
@@ -73,7 +93,11 @@ export function CalendarPage() {
           </nav>
 
           {days.map((day) => (
-            <section key={day.date} id={`day-${day.weekday}`} className={styles.day}>
+            <section
+              key={day.date}
+              id={`day-${day.weekday}`}
+              className={styles.day}
+            >
               <h2 className={styles.dayHeading}>
                 {weekdays[day.weekday - 1]}
                 <span className={styles.date}>{day.date}</span>
@@ -84,7 +108,9 @@ export function CalendarPage() {
               ) : (
                 <ul className={ui.grid}>
                   {cards(day.entries).map((card) => (
-                    <li key={`${card.slug}/${card.season}/${card.number}/${card.time}`}>
+                    <li
+                      key={`${card.slug}/${card.season}/${card.number}/${card.time}`}
+                    >
                       <CalendarCard card={card} />
                     </li>
                   ))}
@@ -103,7 +129,14 @@ function CalendarCard({ card }: { card: Card }) {
     <Link to={`/series/aniworld/${card.slug}`} className={ui.card}>
       {card.cover_url ? (
         // The title below names the series, so the image is decoration.
-        <img className={ui.cover} src={card.cover_url} alt="" loading="lazy" referrerPolicy="no-referrer" />
+        <img
+          className={ui.cover}
+          src={coverSrc(card.cover_url)}
+          decoding="async"
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+        />
       ) : (
         <span className={ui.cover} aria-hidden="true">
           {card.title.charAt(0)}
@@ -114,9 +147,23 @@ function CalendarCard({ card }: { card: Card }) {
       </span>
       <span className={styles.meta}>
         {card.online && (
-          <svg className={styles.out} width="12" height="12" viewBox="0 0 16 16" role="img" aria-label="Out now">
+          <svg
+            className={styles.out}
+            width="12"
+            height="12"
+            viewBox="0 0 16 16"
+            role="img"
+            aria-label="Out now"
+          >
             <title>Out now</title>
-            <path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <path
+              d="M3 8.5 6.5 12 13 4.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
           </svg>
         )}
         <span className={styles.code}>{code(card)}</span>
@@ -143,7 +190,8 @@ function cards(entries: CalendarEntry[]): Card[] {
         card.time === entry.time,
     );
     if (same) {
-      if (language && !same.languages.includes(language)) same.languages.push(language);
+      if (language && !same.languages.includes(language))
+        same.languages.push(language);
       same.online ||= entry.online;
     } else {
       merged.push({ ...entry, languages: language ? [language] : [] });

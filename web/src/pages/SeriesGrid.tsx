@@ -1,6 +1,6 @@
 import type { PointerEvent } from "react";
 import { Link } from "react-router";
-import { type SeriesSummary, siteNames } from "../api";
+import { type SeriesSummary, siteNames, coverSrc } from "../api";
 import { Check } from "../Check";
 import ui from "../ui.module.css";
 import styles from "./SeriesGrid.module.css";
@@ -46,7 +46,11 @@ export function SeriesGrid({
     return (
       <ul className={ui.grid} aria-label="Loading titles" aria-busy>
         {Array.from({ length: limit ? Math.min(limit, 6) : 6 }, (_, i) => (
-          <li key={i} className={`${ui.cover} ${ui.skeleton}`} style={{ animationDelay: `${i * 90}ms` }} />
+          <li
+            key={i}
+            className={`${ui.cover} ${ui.skeleton}`}
+            style={{ animationDelay: `${i * 90}ms` }}
+          />
         ))}
       </ul>
     );
@@ -56,23 +60,31 @@ export function SeriesGrid({
     <ul className={ui.grid}>
       {query.data.slice(0, limit).map((series) => (
         <li key={`${series.site}/${series.slug}`}>
-          <Link to={`/series/${series.site}/${series.slug}`} className={`${ui.card} ${styles.card}`}>
-            <span className={ui.lift} onPointerMove={tilt} onPointerLeave={untilt}>
-            {series.downloaded && <Check badge label="Already downloaded" />}
-            {series.cover_url ? (
-              // The title below names the series, so the image is decoration.
-              <img
-                className={ui.cover}
-                src={series.cover_url}
-                alt=""
-                loading="lazy"
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              <span className={ui.cover} aria-hidden="true">
-                {series.title.charAt(0)}
-              </span>
-            )}
+          <Link
+            to={`/series/${series.site}/${series.slug}`}
+            className={`${ui.card} ${styles.card}`}
+          >
+            <span
+              className={ui.lift}
+              onPointerMove={tilt}
+              onPointerLeave={untilt}
+            >
+              {series.downloaded && <Check badge label="Already downloaded" />}
+              {series.cover_url ? (
+                // The title below names the series, so the image is decoration.
+                <img
+                  className={ui.cover}
+                  src={coverSrc(series.cover_url)}
+                  decoding="async"
+                  alt=""
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <span className={ui.cover} aria-hidden="true">
+                  {series.title.charAt(0)}
+                </span>
+              )}
             </span>
             <span className={ui.cardTitle}>{series.title}</span>
             <span className={ui.cardSite}>{siteNames[series.site]}</span>

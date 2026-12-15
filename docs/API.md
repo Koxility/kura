@@ -41,6 +41,7 @@ Sites are `aniworld` or `serienstream`; languages are `german_dub`, `german_sub`
 | `GET /series/{site}/{slug}/seasons/{n}` | user | Episodes of a season with the `languages` each is offered in |
 | `GET /series/{site}/{slug}/downloaded?title=…&imdb=…` | user | `[season, episode]` pairs already in a library |
 | `GET /queue` | user | All downloads, including cleared history |
+| `GET /cover?url=…` | user | A cover from AniWorld or SerienStream (`url` as a list names it), kept on Kura's disk and cacheable by the browser for 30 days; other addresses are refused with 400 |
 | `GET /queue/trailers` | user | The trailers on their way and those that ended in the last hour: `[{ site, slug, title, state, progress, error?, changed_at }]`; `state` is `waiting`, `downloading`, `done`, `missing` (no source has one) or `failed` |
 | `GET /queue/view` | user | `{ paused, jobs }` with visible jobs only. Same job format and role-based path handling as `GET /queue` |
 | `PUT /queue/pause` | admin | `{ "paused": true }` to pause or `false` to resume. Returns `204` even if already in that state |

@@ -1,4 +1,9 @@
-import { type QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   type CSSProperties,
   type FormEvent,
@@ -11,7 +16,14 @@ import {
   useState,
 } from "react";
 import { Link, useNavigate } from "react-router";
-import { api, type Series, type SeriesSummary, type Site, siteNames } from "../api";
+import {
+  api,
+  type Series,
+  type SeriesSummary,
+  type Site,
+  siteNames,
+  coverSrc,
+} from "../api";
 import { Check } from "../Check";
 import { Decode } from "../fx/Decode";
 import { prefersReducedMotion } from "../fx/noise";
@@ -58,7 +70,11 @@ function catalogQuery(site: Site) {
 
 function seriesQuery(site: Site, slug: string) {
   const path = `/series/${site}/${slug}`;
-  return { queryKey: ["series", site, slug], queryFn: () => api<Series>(path), staleTime: 10 * 60_000 };
+  return {
+    queryKey: ["series", site, slug],
+    queryFn: () => api<Series>(path),
+    staleTime: 10 * 60_000,
+  };
 }
 
 /** The search field with suggestions from the site's full list while typing. A suggestion
@@ -94,7 +110,10 @@ export function SearchBox({
   const catalog = useQuery(catalogQuery(site));
   const entries = useMemo(() => prepare(catalog.data ?? []), [catalog.data]);
   const typed = draft.trim();
-  const candidates = useMemo(() => suggest(entries, typed, CANDIDATES), [entries, typed]);
+  const candidates = useMemo(
+    () => suggest(entries, typed, CANDIDATES),
+    [entries, typed],
+  );
   const shown = open && typed !== "";
   // The full list of a site has no pictures, so each suggestion's own page is read for its
   // cover once typing pauses. A title whose page has no cover, or no page, is left out: every
@@ -119,7 +138,9 @@ export function SearchBox({
     .slice(0, SUGGESTIONS);
   const pageCovers = new Map(
     pages.flatMap((page) =>
-      page.data?.summary.cover_url ? [[page.data.summary.slug, page.data.summary.cover_url]] : [],
+      page.data?.summary.cover_url
+        ? [[page.data.summary.slug, page.data.summary.cover_url]]
+        : [],
     ),
   );
   const allRow = found.length;
@@ -140,15 +161,20 @@ export function SearchBox({
   for (const [slug, cover] of pageCovers) covers.set(slug, cover);
   const focusCover =
     focus &&
-    ((preview.data?.summary.slug === focus.slug && preview.data.summary.cover_url) ||
+    ((preview.data?.summary.slug === focus.slug &&
+      preview.data.summary.cover_url) ||
       covers.get(focus.slug));
-  const focusStory = preview.data?.summary.slug === focus?.slug ? preview.data?.description : "";
+  const focusStory =
+    preview.data?.summary.slug === focus?.slug ? preview.data?.description : "";
   const optionId = (index: number) => `${listId}-${index}`;
 
   // Loads the full results once typing pauses; a later keystroke cancels it.
   useEffect(() => {
     if (typed.length < 3 || typed === term) return;
-    const wait = setTimeout(() => client.prefetchQuery(searchQuery(site, typed)), RESULTS_AFTER_MS);
+    const wait = setTimeout(
+      () => client.prefetchQuery(searchQuery(site, typed)),
+      RESULTS_AFTER_MS,
+    );
     return () => clearTimeout(wait);
   }, [client, site, typed, term]);
 
@@ -186,7 +212,12 @@ export function SearchBox({
       // From the field down to the first row, from the first row up back to the field.
       const next = active + step;
       pick(next < -1 ? rows - 1 : next >= rows ? -1 : next);
-    } else if (event.key === "Enter" && shown && active >= 0 && active < allRow) {
+    } else if (
+      event.key === "Enter" &&
+      shown &&
+      active >= 0 &&
+      active < allRow
+    ) {
       event.preventDefault();
       const { series } = found[active];
       setOpen(false);
@@ -221,7 +252,9 @@ export function SearchBox({
           aria-autocomplete="list"
           aria-expanded={shown}
           aria-controls={listId}
-          aria-activedescendant={shown && active >= 0 ? optionId(active) : undefined}
+          aria-activedescendant={
+            shown && active >= 0 ? optionId(active) : undefined
+          }
           onChange={(event) => {
             setDraft(event.target.value);
             setOpen(true);
@@ -246,20 +279,36 @@ export function SearchBox({
               aria-hidden="true"
               onClick={() => setOpen(false)}
             >
-              <span className={styles.frame} key={focus.slug + (focusCover ? "+" : "")}>
+              <span
+                className={styles.frame}
+                key={focus.slug + (focusCover ? "+" : "")}
+              >
                 {focusCover ? (
-                  <img src={focusCover} alt="" referrerPolicy="no-referrer" />
+                  <img
+                    src={coverSrc(focusCover)}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                  />
                 ) : (
                   <span className={styles.blank}>{focus.title.charAt(0)}</span>
                 )}
               </span>
-              <Decode className={styles.previewTitle} text={focus.title} duration={500} />
+              <Decode
+                className={styles.previewTitle}
+                text={focus.title}
+                duration={500}
+              />
               <span className={styles.previewStory}>
                 {focusStory || (preview.isFetching ? "Reading the page…" : "")}
               </span>
             </Link>
           )}
-          <div id={listId} role="listbox" aria-label="Suggestions" className={styles.list}>
+          <div
+            id={listId}
+            role="listbox"
+            aria-label="Suggestions"
+            className={styles.list}
+          >
             {found.map(({ series, alias }, index) => {
               const cover = covers.get(series.slug);
               return (
@@ -278,13 +327,16 @@ export function SearchBox({
                   {cover ? (
                     <img
                       className={styles.thumb}
-                      src={cover}
+                      src={coverSrc(cover)}
                       alt=""
                       loading="lazy"
                       referrerPolicy="no-referrer"
                     />
                   ) : (
-                    <span className={`${styles.initial} ${styles.loading}`} aria-hidden="true" />
+                    <span
+                      className={`${styles.initial} ${styles.loading}`}
+                      aria-hidden="true"
+                    />
                   )}
                   <span className={styles.names}>
                     <span className={styles.title}>
@@ -331,7 +383,15 @@ export function SearchBox({
       <button className={`${ui.primary} ${styles.go}`} data-busy={searching}>
         <span className={styles.goLabel}>Search</span>
         <span className={styles.goIcon} aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          >
             <circle cx="11" cy="11" r="7" />
             <path d="m20 20-3.5-3.5" />
           </svg>
@@ -351,8 +411,10 @@ function knownCovers(client: QueryClient): Map<string, string> {
   const covers = new Map<string, string>();
   const take = (item: unknown) => {
     if (!item || typeof item !== "object") return;
-    const summary = "summary" in item ? (item as Series).summary : (item as SeriesSummary);
-    if (summary?.slug && summary.cover_url) covers.set(summary.slug, summary.cover_url);
+    const summary =
+      "summary" in item ? (item as Series).summary : (item as SeriesSummary);
+    if (summary?.slug && summary.cover_url)
+      covers.set(summary.slug, summary.cover_url);
   };
   for (const query of client.getQueryCache().getAll()) {
     const data = query.state.data as unknown;

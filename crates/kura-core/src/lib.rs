@@ -3,6 +3,7 @@
 //! Front ends (the web server, later a bot) call `Core` and nothing below it.
 
 mod auth;
+mod covers;
 mod downloaded;
 mod emails;
 mod invites;
@@ -28,6 +29,7 @@ use std::{
 
 use async_trait::async_trait;
 pub use auth::{API_KEY_PREFIX, SESSION_TTL, check_email};
+pub use covers::Cover;
 pub use emails::{EMAIL_TTL, EmailChange};
 pub use invites::{INVITE_TTL, Registered};
 use kura_domain::{
@@ -256,6 +258,8 @@ pub struct Core {
     pending_scan: Mutex<jellyfin::Pending>,
     /// Trailers being fetched, and where from.
     trailers: trailer::Trailers,
+    /// Covers being fetched ahead.
+    covers: covers::Covers,
     /// The folder of the database, which also holds the theme song.
     data_dir: Mutex<Option<PathBuf>>,
     /// One change to the song list at a time.
@@ -342,6 +346,7 @@ impl Core {
             setup_code: Mutex::default(),
             pending_scan: Mutex::default(),
             trailers: trailer::Trailers::default(),
+            covers: covers::Covers::default(),
             data_dir: Mutex::default(),
             songs_lock: Mutex::default(),
             seerr: seerr::Kept::default(),
