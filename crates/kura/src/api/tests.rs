@@ -121,6 +121,17 @@ async fn settings_and_users_are_for_admins() {
 
     let (_, mut settings) = server.get("/settings", &admin).await;
     assert_eq!(settings["parallel"], 4);
+    assert_eq!(settings["imdb_trailers"], true);
+    settings["imdb_trailers"] = json!(false);
+    for id in ["none", "tt123", "https://www.imdb.com/title/tt0388629/"] {
+        let test = server.call(
+            Method::POST,
+            "/admin/imdb/test",
+            &admin,
+            json!({"imdb_id":id}),
+        );
+        assert_eq!(test.await.0, 400);
+    }
     assert_eq!(settings["naming_template"], Value::Null);
     assert_eq!(
         settings["naming_template_default"],
@@ -153,6 +164,7 @@ async fn settings_and_users_are_for_admins() {
     let saved = server.call(Method::PUT, "/settings", &admin, settings.clone());
     assert_eq!(saved.await.0, 200);
     let (_, stored) = server.get("/settings", &admin).await;
+    assert_eq!(stored["imdb_trailers"], false);
     assert_eq!(stored["libraries"][1]["default_for"], json!(["aniworld"]));
     assert!(anime.is_dir());
     let (_, status) = server.get("/status", &admin).await;
@@ -176,6 +188,13 @@ async fn settings_and_users_are_for_admins() {
     settings["parallel"] = json!(8);
     let denied = server.call(Method::PUT, "/settings", &user, settings);
     assert_eq!(denied.await.0, 403);
+    let check = server.call(
+        Method::POST,
+        "/admin/imdb/test",
+        &user,
+        json!({"imdb_id":"tt0388629"}),
+    );
+    assert_eq!(check.await.0, 403);
     // A normal user reaches Home, the queue and requests, nothing else.
     for path in [
         "/settings",
