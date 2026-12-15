@@ -8,6 +8,7 @@ import {
   type Backdrop,
   api,
   hosterNames,
+  imdbPattern,
   type Invite,
   KURA_SCENE,
   type Jellyfin as JellyfinSettings,
@@ -53,6 +54,7 @@ const sections: Section[] = [
       { id: "jellyfin", title: "Jellyfin" },
       { id: "seerr", title: "Seerr" },
       { id: "aniworld", title: "AniWorld" },
+      { id: "imdb", title: "IMDb" },
     ],
   },
   { id: "account", title: "Account" },
@@ -153,6 +155,7 @@ export function SettingsPage({ user }: { user: User }) {
               />
             )
           )}
+          {part?.id === "imdb" && <ImdbTest />}
         </div>
       </div>
     </>
@@ -204,6 +207,7 @@ function SettingsForm({
         {section === "jellyfin" && <Jellyfin draft={draft} change={change} />}
         {section === "seerr" && <Seerr draft={draft} change={change} />}
         {section === "aniworld" && <AniWorld />}
+        {section === "imdb" && <Imdb draft={draft} change={change} />}
         {section === "configuration" && (
           <Configuration settings={initial} onImport={(imported) => save.mutate(imported)} />
         )}
@@ -300,10 +304,9 @@ function Downloads({ draft, change }: SectionProps) {
         Download the trailer of each title
       </label>
       <p className={styles.hint}>
-        Into a <code>trailers</code> folder next to its seasons, where Jellyfin plays it under
-        Trailers. Found on TMDB by the title's IMDb ID when a TMDB key is set under Connections
-        → Seerr, else on MyAnimeList for anime; downloaded from YouTube with yt-dlp, which the
-        Docker image includes.
+        Kura saves one trailer per series in <code>trailers</code> next to its seasons.
+        Manage the preferred source under{" "}
+        <NavLink to="/settings/connections/imdb">Connections → IMDb</NavLink>.
       </p>
       <label className={ui.field}>
         Downloads at the same time
@@ -620,6 +623,92 @@ function Jellyfin({ draft, change }: SectionProps) {
         </p>
       )}
     </>
+  );
+}
+
+function Imdb({ draft, change }: SectionProps) {
+  return (
+    <>
+      <label className={`${ui.check} ${styles.toggle}`}>
+        <input
+          type="checkbox"
+          checked={draft.imdb_trailers}
+          onChange={(event) => change({ imdb_trailers: event.target.checked })}
+        />
+        Look for trailers on IMDb first
+      </label>
+      <p className={styles.hint}>
+        Kura uses the IMDb ID from the source or the one you enter when adding a series.
+        No IMDb key is needed. If IMDb has no usable trailer, Kura tries TMDB with your
+        Seerr key, then MyAnimeList for anime.
+      </p>
+      <p className={styles.hint}>
+        After an episode finishes, yt-dlp saves the trailer in the series’{" "}
+        <code>trailers</code> folder. Existing trailers stay untouched.
+      </p>
+      {!draft.trailers && (
+        <p className={styles.hint} role="status">
+          Trailer downloads are off. Enable them under{" "}
+          <NavLink to="/settings/downloads">Downloads</NavLink> to use this setting.
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Separate form so pressing Enter tests the ID without saving any settings. */
+function ImdbTest() {
+  const [id, setId] = useState("");
+  const valid = imdbPattern.test(id.trim());
+  const test = useMutation({
+    mutationFn: (imdb_id: string) =>
+      api<{ trailer_url: string | null }>("/admin/imdb/test", "POST", { imdb_id }),
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (valid && !test.isPending) test.mutate(id.trim());
+  }
+
+  return (
+    <form className={styles.form} onSubmit={onSubmit}>
+      <label className={ui.field}>
+        Test an IMDb title ID
+        <input
+          className={ui.input}
+          value={id}
+          placeholder="tt0388629"
+          spellCheck={false}
+          autoComplete="off"
+          disabled={test.isPending}
+          onChange={(event) => {
+            setId(event.target.value);
+            test.reset();
+          }}
+        />
+      </label>
+      <p className={styles.hint}>
+        {id && !valid
+          ? "Enter tt followed by 7 to 10 digits."
+          : "Checks IMDb only. No file is downloaded."}
+      </p>
+      <div className={`${ui.actions} ${styles.left}`}>
+        <button className={ui.button} disabled={!valid || test.isPending}>
+          {test.isPending ? "Checking…" : "Find trailer"}
+        </button>
+        <span className={ui.muted} role="status">
+          {test.isSuccess &&
+            (test.data.trailer_url ? (
+              <a href={test.data.trailer_url} target="_blank" rel="noreferrer">
+                Open trailer on IMDb ↗
+              </a>
+            ) : (
+              "IMDb lists no trailer for this title."
+            ))}
+        </span>
+      </div>
+      {test.isError && <p className={ui.error} role="alert">{test.error.message}</p>}
+    </form>
   );
 }
 

@@ -31,7 +31,7 @@ Kura (蔵, "storehouse") is a self-hosted web app. You browse AniWorld and Serie
 - Language and provider per download, or Kura's fallback through your preferred order (German dub, German sub, English sub; VOE, Vidmoly, Filemoon, Doodstream).
 - A queue with live progress, one entry per title ("2 of 4 episodes downloaded"), filters, search and sort.
 - mkv or mp4, copied by ffmpeg without re-encoding.
-- Each title's trailer in its `trailers` folder, for Jellyfin's Trailers, from TMDB or MyAnimeList via yt-dlp.
+- **Settings → Connections → IMDb** looks for a trailer using the title ID from the source or your manual entry. Use **Find trailer** to check an ID without downloading anything. Kura saves the video in the series’ `trailers` folder for Jellyfin. TMDB and MyAnimeList remain available as fallbacks. [Trailer settings](docs/wiki/Configuration.md#trailers)
 
 **Keep** — a tidy library that stays current.
 

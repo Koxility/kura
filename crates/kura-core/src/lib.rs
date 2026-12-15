@@ -82,6 +82,9 @@ pub enum CoreError {
     /// TMDB did not answer or refused; the text is shown.
     #[error("{0}")]
     Tmdb(String),
+    /// IMDb did not return usable title metadata.
+    #[error("{0}")]
+    Imdb(String),
     /// The Seerr API for Pelagica is switched off, has no TMDB key, or Jellyfin is not set up.
     #[error("Kura's Seerr API is switched off; an admin turns it on under Settings, Pelagica")]
     SeerrOff,

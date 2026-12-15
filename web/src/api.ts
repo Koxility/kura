@@ -218,6 +218,8 @@ export interface Settings {
   output_format: "mkv" | "mp4";
   /** Each downloaded title also gets its trailer, in a `trailers` folder. */
   trailers: boolean;
+  /** Use IMDb before TMDB and MyAnimeList when a title ID is available. */
+  imdb_trailers: boolean;
   /** `null` uses `naming_template_default`. */
   naming_template: string | null;
   /** Sent by the server: what applies while `naming_template` is null. Ignored on save. */

@@ -139,6 +139,7 @@ fn router(core: Arc<Core>) -> Router {
         .route("/admin/ip", get(public_ip))
         .route("/admin/jellyfin/test", post(test_jellyfin))
         .route("/admin/tmdb/test", post(test_tmdb))
+        .route("/admin/imdb/test", post(test_imdb))
         .route(
             "/admin/aniworld/token",
             put(set_aniworld_token).delete(remove_aniworld_token),
@@ -235,7 +236,9 @@ impl From<CoreError> for ApiError {
             CoreError::MailNotSetUp => StatusCode::SERVICE_UNAVAILABLE,
             CoreError::Conflict(_) => StatusCode::CONFLICT,
             CoreError::Mail(_) => StatusCode::BAD_GATEWAY,
-            CoreError::Jellyfin(_) | CoreError::Tmdb(_) => StatusCode::BAD_GATEWAY,
+            CoreError::Jellyfin(_) | CoreError::Tmdb(_) | CoreError::Imdb(_) => {
+                StatusCode::BAD_GATEWAY
+            }
             CoreError::SeerrOff => StatusCode::SERVICE_UNAVAILABLE,
             // The site did not answer or changed its pages.
             CoreError::Site(_) => StatusCode::BAD_GATEWAY,
@@ -1508,6 +1511,21 @@ async fn test_jellyfin(
     Ok(Json(
         json!({ "server": core.test_jellyfin(&jellyfin).await? }),
     ))
+}
+
+#[derive(Deserialize)]
+struct ImdbLookup {
+    imdb_id: String,
+}
+
+/// Test only the IMDb lookup. No queue entry, download or fallback.
+async fn test_imdb(
+    State(core): App,
+    _: Admin,
+    Json(form): Json<ImdbLookup>,
+) -> ApiResult<Json<Value>> {
+    let trailer = core.imdb_trailer(form.imdb_id.trim()).await?;
+    Ok(Json(json!({ "trailer_url": trailer })))
 }
 
 #[derive(Deserialize)]

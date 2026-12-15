@@ -334,8 +334,12 @@ fn setup(links: Vec<HosterLink>, parallel: u8) -> Setup {
         ],
         Box::new(downloader),
     );
-    // No test reaches MyAnimeList or runs a real yt-dlp.
-    core.set_trailer_sources("http://127.0.0.1:9", "/nonexistent/yt-dlp");
+    // No test reaches IMDb or MyAnimeList or runs a real yt-dlp.
+    core.set_trailer_sources(
+        "http://127.0.0.1:9",
+        "http://127.0.0.1:9",
+        "/nonexistent/yt-dlp",
+    );
     tokio::spawn(core.clone().run());
     Setup {
         core,
@@ -385,20 +389,162 @@ impl Setup {
     }
 }
 
-#[tokio::test]
-async fn a_downloaded_title_gets_its_trailer_next_to_its_seasons() {
+/// Stand in for yt-dlp. A failed transfer deliberately leaves a video behind,
+/// so a fallback must start in a clean directory to pass.
+fn trailer_program(s: &Setup, fail_imdb: bool) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
-    // Stands in for yt-dlp: writes the address it was given to the file it was told to.
     let program = s.path("yt-dlp");
+    let script = r#"#!/bin/sh
+set -eu
+[ "$1" = --version ] && exit 0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --paths) shift; folder="$1";;
+    --output) shift; template="$1";;
+    --remux-video) shift; ext="$1";;
+  esac
+  last="$1"
+  shift
+done
+file="$folder/$(printf '%s' "$template" | sed "s/%(ext)s/$ext/")"
+[ ! -e "$file" ]
+printf '%s' "$last" > "$file"
+case "$last" in
+  https://www.imdb.com/*) exit FAIL_IMDB;;
+esac
+"#;
     std::fs::write(
         &program,
-        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nout=''\n\
-         while [ $# -gt 0 ]; do [ \"$1\" = --output ] && { out=\"$2\"; shift; }; last=\"$1\"; shift; done\n\
-         printf '%s' \"$last\" > \"$(printf '%s' \"$out\" | sed 's/%(ext)s/mkv/')\"\n",
+        script.replace("FAIL_IMDB", if fail_imdb { "1" } else { "0" }),
     )
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+async fn saved_trailer(s: &Setup, id: &str, ext: &str) -> String {
+    let folder = s.path(&format!("main/Lantern Road [imdbid-{id}]/trailers"));
+    let file = folder.join(format!("Lantern Road - Trailer.{ext}"));
+    for _ in 0..200 {
+        if let Ok(url) = std::fs::read_to_string(&file)
+            && folder.read_dir().unwrap().count() == 1
+        {
+            return url;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no finished trailer at {}", file.display());
+}
+
+fn imdb_page(title: &str) -> String {
+    format!(
+        r#"<script type="application/ld+json">{{"url":"/title/{title}/","trailer":{{"embedUrl":"https://www.imdb.com/video/vi7654321/"}}}}</script>"#
+    )
+}
+
+#[tokio::test]
+async fn imdb_trailer_uses_the_site_or_manual_id_and_the_actual_series_folder() {
+    for (slug, id) in [("lantern-road", "tt0388629"), ("no-id", "tt22248376")] {
+        let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 2);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = calls.clone();
+        let server = fake_server(move |_, path, _| {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if path == format!("/title/{id}/") {
+                (200, imdb_page(id))
+            } else {
+                (404, String::new())
+            }
+        })
+        .await;
+        s.core.set_tmdb_url(&server);
+        s.core.set_trailer_sources(
+            &server,
+            &server,
+            trailer_program(&s, false).to_str().unwrap(),
+        );
+        let mut settings = s.core.store.settings().unwrap();
+        settings.seerr.tmdb_key = "configured".to_owned();
+        settings.output_format = OutputFormat::Mp4;
+        s.core.store.save_settings(&settings).unwrap();
+        let choices = Choices {
+            imdb_id: Some("tt22248376".to_owned()),
+            ..Choices::default()
+        };
+        s.core
+            .enqueue(
+                SiteId::AniWorld,
+                slug,
+                Selection::Picked {
+                    seasons: vec![],
+                    episodes: vec![(1, 1), (1, 2)],
+                },
+                &choices,
+                s.user,
+            )
+            .await
+            .unwrap();
+        states(&s.core, &[JobState::Done, JobState::Done]).await;
+        assert_eq!(
+            saved_trailer(&s, id, "mp4").await,
+            "https://www.imdb.com/video/vi7654321/"
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn disabled_imdb_or_skipped_id_never_asks_imdb_for_a_trailer() {
+    for (enabled, slug, id) in [
+        (false, "lantern-road", "tt0388629"),
+        (true, "no-id", "none"),
+    ] {
+        let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let server = fake_server(move |_, path, _| {
+            seen.lock().unwrap().push(path.to_string());
+            (
+                200,
+                r#"{"data":[{"title":"Lantern Road","trailer":{"youtube_id":"lantern0001"}}]}"#
+                    .to_owned(),
+            )
+        })
+        .await;
+        s.core.set_tmdb_url(&server);
+        s.core.set_trailer_sources(
+            &server,
+            &server,
+            trailer_program(&s, false).to_str().unwrap(),
+        );
+        let mut settings = s.core.store.settings().unwrap();
+        settings.imdb_trailers = enabled;
+        if enabled {
+            settings.seerr.tmdb_key = "configured".to_owned();
+        }
+        s.core.store.save_settings(&settings).unwrap();
+        let choices = Choices {
+            imdb_id: Some("none".to_owned()),
+            ..Choices::default()
+        };
+        s.core
+            .enqueue(SiteId::AniWorld, slug, first(), &choices, s.user)
+            .await
+            .unwrap();
+        assert_eq!(
+            saved_trailer(&s, id, "mkv").await,
+            "https://www.youtube.com/watch?v=lantern0001"
+        );
+        let requested = calls.lock().unwrap();
+        assert_eq!(requested.len(), 1);
+        assert!(requested[0].starts_with("/anime?"));
+    }
+}
+
+#[tokio::test]
+async fn imdb_without_a_title_page_falls_back_to_an_exact_my_anime_list_match() {
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    let program = trailer_program(&s, false);
     let jikan = fake_server(|_, path, _| {
         if path.starts_with("/anime?") {
             let page = serde_json::json!({ "data": [
@@ -411,39 +557,27 @@ async fn a_downloaded_title_gets_its_trailer_next_to_its_seasons() {
         }
     })
     .await;
+    let imdb = fake_server(|_, _, _| (202, "<html></html>".to_owned())).await;
     s.core
-        .set_trailer_sources(&jikan, program.to_str().unwrap());
+        .set_trailer_sources(&imdb, &jikan, program.to_str().unwrap());
+    assert!(
+        matches!(s.core.imdb_trailer("tt0388629").await,Err(CoreError::Imdb(message)) if message.contains("202"))
+    );
 
     assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
     states(&s.core, &[JobState::Done]).await;
 
-    let trailer =
-        s.path("main/Lantern Road [imdbid-tt0388629]/trailers/Lantern Road - Trailer.mkv");
-    for _ in 0..100 {
-        if trailer.exists() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
     assert_eq!(
-        std::fs::read_to_string(&trailer).unwrap(),
+        saved_trailer(&s, "tt0388629", "mkv").await,
         "https://www.youtube.com/watch?v=lantern0001"
     );
 }
 
 #[tokio::test]
-async fn with_a_tmdb_key_the_trailer_comes_from_tmdb_by_imdb_id() {
-    use std::os::unix::fs::PermissionsExt;
+async fn a_failed_imdb_trailer_transfer_starts_a_clean_tmdb_fallback() {
     let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
-    let program = s.path("yt-dlp");
-    std::fs::write(
-        &program,
-        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nout=''\n\
-         while [ $# -gt 0 ]; do [ \"$1\" = --output ] && { out=\"$2\"; shift; }; last=\"$1\"; shift; done\n\
-         printf '%s' \"$last\" > \"$(printf '%s' \"$out\" | sed 's/%(ext)s/mkv/')\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = trailer_program(&s, true);
+    let imdb = fake_server(|_, _, _| (200, imdb_page("tt0388629"))).await;
     let tmdb = fake_server(|_, path, _| {
         let route = path.split('?').next().unwrap_or_default();
         match route {
@@ -462,7 +596,7 @@ async fn with_a_tmdb_key_the_trailer_comes_from_tmdb_by_imdb_id() {
     .await;
     s.core.set_tmdb_url(&tmdb);
     s.core
-        .set_trailer_sources("http://127.0.0.1:9", program.to_str().unwrap());
+        .set_trailer_sources(&imdb, "http://127.0.0.1:9", program.to_str().unwrap());
     let mut settings = s.core.store.settings().unwrap();
     settings.seerr.tmdb_key = "0123456789abcdef0123456789abcdef".into();
     s.core.store.save_settings(&settings).unwrap();
@@ -470,33 +604,48 @@ async fn with_a_tmdb_key_the_trailer_comes_from_tmdb_by_imdb_id() {
     assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
     states(&s.core, &[JobState::Done]).await;
 
-    let trailer =
-        s.path("main/Lantern Road [imdbid-tt0388629]/trailers/Lantern Road - Trailer.mkv");
-    for _ in 0..100 {
-        if trailer.exists() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
     assert_eq!(
-        std::fs::read_to_string(&trailer).unwrap(),
+        saved_trailer(&s, "tt0388629", "mkv").await,
         "https://www.youtube.com/watch?v=german00001"
     );
 }
 
 #[tokio::test]
-async fn trailers_switched_off_are_not_fetched() {
-    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
-    let mut settings = s.core.store.settings().unwrap();
-    settings.trailers = false;
-    s.core.store.save_settings(&settings).unwrap();
-    assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
-    states(&s.core, &[JobState::Done]).await;
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    assert!(
-        !s.path("main/Lantern Road [imdbid-tt0388629]/trailers")
-            .exists()
-    );
+async fn existing_trailers_and_disabled_downloads_skip_all_sources() {
+    for existing in [false, true] {
+        let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+        let mut settings = s.core.store.settings().unwrap();
+        settings.trailers = existing;
+        s.core.store.save_settings(&settings).unwrap();
+        let folder = s.path("main/Lantern Road [imdbid-tt0388629]/trailers");
+        let original = folder.join("Custom trailer.MP4");
+        if existing {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(&original, "original").unwrap();
+        }
+        let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = called.clone();
+        let server = fake_server(move |_, _, _| {
+            seen.store(true, std::sync::atomic::Ordering::SeqCst);
+            (200, imdb_page("tt0388629"))
+        })
+        .await;
+        s.core.set_trailer_sources(
+            &server,
+            &server,
+            trailer_program(&s, false).to_str().unwrap(),
+        );
+        assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
+        states(&s.core, &[JobState::Done]).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
+        if existing {
+            assert_eq!(std::fs::read_to_string(original).unwrap(), "original");
+            assert_eq!(folder.read_dir().unwrap().count(), 1);
+        } else {
+            assert!(!folder.exists());
+        }
+    }
 }
 
 #[tokio::test]
