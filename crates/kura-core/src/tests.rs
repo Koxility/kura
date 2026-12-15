@@ -334,6 +334,8 @@ fn setup(links: Vec<HosterLink>, parallel: u8) -> Setup {
         ],
         Box::new(downloader),
     );
+    // No test reaches MyAnimeList or runs a real yt-dlp.
+    core.set_trailer_sources("http://127.0.0.1:9", "/nonexistent/yt-dlp");
     tokio::spawn(core.clone().run());
     Setup {
         core,
@@ -381,6 +383,120 @@ impl Setup {
         );
         queued.await
     }
+}
+
+#[tokio::test]
+async fn a_downloaded_title_gets_its_trailer_next_to_its_seasons() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    // Stands in for yt-dlp: writes the address it was given to the file it was told to.
+    let program = s.path("yt-dlp");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nout=''\n\
+         while [ $# -gt 0 ]; do [ \"$1\" = --output ] && { out=\"$2\"; shift; }; last=\"$1\"; shift; done\n\
+         printf '%s' \"$last\" > \"$(printf '%s' \"$out\" | sed 's/%(ext)s/mkv/')\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let jikan = fake_server(|_, path, _| {
+        if path.starts_with("/anime?") {
+            let page = serde_json::json!({ "data": [
+                { "title": "Lantern Road 2", "trailer": { "youtube_id": "wrongtitle0" } },
+                { "title": "Lantern Road", "trailer": { "youtube_id": "lantern0001" } }
+            ] });
+            (200, page.to_string())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    s.core
+        .set_trailer_sources(&jikan, program.to_str().unwrap());
+
+    assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
+    states(&s.core, &[JobState::Done]).await;
+
+    let trailer =
+        s.path("main/Lantern Road [imdbid-tt0388629]/trailers/Lantern Road - Trailer.mkv");
+    for _ in 0..100 {
+        if trailer.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        std::fs::read_to_string(&trailer).unwrap(),
+        "https://www.youtube.com/watch?v=lantern0001"
+    );
+}
+
+#[tokio::test]
+async fn with_a_tmdb_key_the_trailer_comes_from_tmdb_by_imdb_id() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    let program = s.path("yt-dlp");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nout=''\n\
+         while [ $# -gt 0 ]; do [ \"$1\" = --output ] && { out=\"$2\"; shift; }; last=\"$1\"; shift; done\n\
+         printf '%s' \"$last\" > \"$(printf '%s' \"$out\" | sed 's/%(ext)s/mkv/')\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tmdb = fake_server(|_, path, _| {
+        let route = path.split('?').next().unwrap_or_default();
+        match route {
+            "/find/tt0388629" => (200, r#"{ "tv_results": [ { "id": 77 } ] }"#.to_owned()),
+            "/tv/77/videos" => (
+                200,
+                r#"{ "results": [
+                    { "key": "japanese001", "site": "YouTube", "type": "Trailer", "official": true, "iso_639_1": "ja" },
+                    { "key": "german00001", "site": "YouTube", "type": "Trailer", "official": true, "iso_639_1": "de" }
+                ] }"#
+                    .to_owned(),
+            ),
+            _ => (404, "{}".to_owned()),
+        }
+    })
+    .await;
+    s.core.set_tmdb_url(&tmdb);
+    s.core
+        .set_trailer_sources("http://127.0.0.1:9", program.to_str().unwrap());
+    let mut settings = s.core.store.settings().unwrap();
+    settings.seerr.tmdb_key = "0123456789abcdef0123456789abcdef".into();
+    s.core.store.save_settings(&settings).unwrap();
+
+    assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
+    states(&s.core, &[JobState::Done]).await;
+
+    let trailer =
+        s.path("main/Lantern Road [imdbid-tt0388629]/trailers/Lantern Road - Trailer.mkv");
+    for _ in 0..100 {
+        if trailer.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        std::fs::read_to_string(&trailer).unwrap(),
+        "https://www.youtube.com/watch?v=german00001"
+    );
+}
+
+#[tokio::test]
+async fn trailers_switched_off_are_not_fetched() {
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    let mut settings = s.core.store.settings().unwrap();
+    settings.trailers = false;
+    s.core.store.save_settings(&settings).unwrap();
+    assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
+    states(&s.core, &[JobState::Done]).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        !s.path("main/Lantern Road [imdbid-tt0388629]/trailers")
+            .exists()
+    );
 }
 
 #[tokio::test]

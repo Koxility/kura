@@ -216,6 +216,8 @@ export interface Settings {
   languages: Language[];
   hosters: string[];
   output_format: "mkv" | "mp4";
+  /** Each downloaded title also gets its trailer, in a `trailers` folder. */
+  trailers: boolean;
   /** `null` uses `naming_template_default`. */
   naming_template: string | null;
   /** Sent by the server: what applies while `naming_template` is null. Ignored on save. */

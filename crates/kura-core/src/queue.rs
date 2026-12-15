@@ -386,6 +386,7 @@ impl Core {
                         core.remove_replaced(&job, &path);
                         core.forget_scan();
                         core.note_new_file(&path);
+                        core.fetch_trailer(&job, &path);
                         core.store.finish(id, &path.to_string_lossy(), language)
                     }
                     Ok((_, Err(reason))) => core.store.fail(id, &reason),

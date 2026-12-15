@@ -35,6 +35,7 @@ Kura (蔵, "storehouse") is a self-hosted web app. You browse AniWorld and Serie
 - **Retry failed** only retries matching failures. Cancelled episodes have their own retry button. **Clear done** keeps the files and download history. To clear failures or cancellations, choose that filter first.
 - Cancelling a download releases its partial file, then removes the season and series directories only if empty. Other episodes, hidden files and library roots are preserved.
 - mkv or mp4, copied by ffmpeg without re-encoding.
+- Each title's trailer in its `trailers` folder, for Jellyfin's Trailers, from TMDB or MyAnimeList via yt-dlp.
 
 **Keep** — a tidy library that stays current.
 

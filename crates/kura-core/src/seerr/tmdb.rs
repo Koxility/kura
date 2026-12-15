@@ -242,6 +242,40 @@ impl Tmdb {
         Ok(english.name)
     }
 
+    /// The videos TMDB lists for the series with this IMDb ID: German, English, Japanese and
+    /// those without a language, for the trailer next to the episodes.
+    pub async fn trailers_by_imdb(
+        &self,
+        key: &str,
+        imdb: &str,
+    ) -> Result<Vec<crate::trailer::TmdbVideo>> {
+        #[derive(Deserialize)]
+        struct Found {
+            #[serde(default)]
+            tv_results: Vec<TvSummary>,
+        }
+        #[derive(Deserialize)]
+        struct Videos {
+            #[serde(default)]
+            results: Vec<crate::trailer::TmdbVideo>,
+        }
+        let found: Found = self
+            .get(
+                key,
+                &format!("/find/{imdb}"),
+                &[("external_source", "imdb_id")],
+                TITLE_TTL,
+            )
+            .await?;
+        let Some(series) = found.tv_results.first() else {
+            return Ok(Vec::new());
+        };
+        let path = format!("/tv/{}/videos", series.id);
+        let query = [("include_video_language", "de,en,ja,null")];
+        let videos: Videos = self.get(key, &path, &query, TITLE_TTL).await?;
+        Ok(videos.results)
+    }
+
     /// Whether TMDB takes the key.
     pub async fn check(&self, key: &str) -> Result<()> {
         let url = self

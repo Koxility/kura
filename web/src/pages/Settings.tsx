@@ -281,6 +281,19 @@ function Downloads({ draft, change }: SectionProps) {
           <option value="mp4">mp4</option>
         </select>
       </label>
+      <label className={`${ui.check} ${styles.top}`}>
+        <input
+          type="checkbox"
+          checked={draft.trailers}
+          onChange={(event) => change({ trailers: event.target.checked })}
+        />
+        Download the trailer of each title
+      </label>
+      <p className={styles.hint}>
+        Into a <code>trailers</code> folder next to its seasons, where Jellyfin plays it under
+        Trailers. Found on TMDB when a TMDB key is set under Pelagica, else on MyAnimeList for
+        anime; downloaded from YouTube with yt-dlp, which the Docker image includes.
+      </p>
       <label className={ui.field}>
         Downloads at the same time
         <input

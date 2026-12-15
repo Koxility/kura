@@ -17,6 +17,7 @@ mod requests;
 mod seerr;
 mod sync;
 mod theme;
+mod trailer;
 
 use std::{
     collections::HashMap,
@@ -240,6 +241,8 @@ pub struct Core {
     setup_code: Mutex<Option<String>>,
     /// Series folders Jellyfin is asked to scan once the queue is empty.
     pending_scan: Mutex<jellyfin::Pending>,
+    /// Trailers being fetched, and where from.
+    trailers: trailer::Trailers,
     /// The folder of the database, which also holds the theme song.
     data_dir: Mutex<Option<PathBuf>>,
     /// One change to the song list at a time.
@@ -325,6 +328,7 @@ impl Core {
             links: Mutex::default(),
             setup_code: Mutex::default(),
             pending_scan: Mutex::default(),
+            trailers: trailer::Trailers::default(),
             data_dir: Mutex::default(),
             songs_lock: Mutex::default(),
             seerr: seerr::Kept::default(),

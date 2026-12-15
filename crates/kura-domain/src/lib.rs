@@ -479,6 +479,9 @@ pub struct Settings {
     pub backdrop: Backdrop,
     /// Kura's Seerr API, for Jellyfin front ends such as Pelagica.
     pub seerr: Seerr,
+    /// Each downloaded title also gets its trailer, in a `trailers` folder next to its
+    /// seasons, where Jellyfin plays it.
+    pub trailers: bool,
 }
 
 /// Kura answering as a Seerr server, so Pelagica can show and request titles. Titles come
@@ -681,6 +684,7 @@ impl Default for Settings {
             aniworld: SiteLogin::default(),
             backdrop: Backdrop::default(),
             seerr: Seerr::default(),
+            trailers: true,
         }
     }
 }

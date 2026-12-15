@@ -51,6 +51,10 @@ The folders above the file are fixed; see [[Folder Structure|Folder-Structure]].
 
 `mkv` or `mp4`. The stream is copied as it is, without re-encoding, so both are fast and lossless.
 
+### Trailers
+
+On by default. Once the first episode of a title is downloaded, Kura also fetches its trailer into a `trailers` folder next to its seasons (`<Title> [imdbid-…]/trailers/<Title> - Trailer.mkv`), where Jellyfin shows it under Trailers. With a TMDB key (set under Pelagica), the trailer comes from TMDB by the title's IMDb ID, German before English before Japanese; without one, anime get theirs from MyAnimeList (Jikan), only when the name matches exactly. Trailers are downloaded from YouTube with [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the Docker image brings along with Deno, the JavaScript runtime it needs. Running from source, install both yourself, or point `KURA_YTDLP` at yt-dlp. A title whose `trailers` folder has a video is left alone; a failed trailer never holds up the episodes and only leaves a line in the log.
+
 ### Downloads at the same time
 
 1 to 16, default 4.

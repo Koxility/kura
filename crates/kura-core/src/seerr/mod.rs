@@ -1025,6 +1025,11 @@ impl Core {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// TMDB, which also knows trailers.
+    pub(crate) fn tmdb(&self) -> &Tmdb {
+        &self.seerr.tmdb
+    }
+
     /// Points the Seerr API at another TMDB, for tests.
     #[cfg(test)]
     pub(crate) fn set_tmdb_url(&self, url: &str) {

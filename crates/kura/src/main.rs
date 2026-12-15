@@ -24,6 +24,7 @@ Environment:
   KURA_NAMING_TEMPLATE   File name template while the settings set none
   KURA_TRUSTED_PROXIES   Reverse proxies whose X-Forwarded-For is believed, e.g.
                          172.18.0.0/16 or 10.0.0.5,::1 (default: none)
+  KURA_YTDLP             The yt-dlp that downloads trailers (default yt-dlp)
 ";
 
 #[tokio::main]
