@@ -22,18 +22,14 @@ Kura (蔵, "storehouse") is a self-hosted web app. You browse AniWorld and Serie
 
 **Browse** — both sites in one place.
 
-- **Discover** lets you switch sources, browse recent and popular titles, filter by genre or open a random title. Use the arrows, swipe or choose **View all**.
-- Press `/` to focus search from any page. Use the arrow keys to highlight a suggestion and Enter to open it. Enter with no suggestion selected displays the full results.
-- Bookmark a cover or press **Save** on a series page. **Saved** uses this browser’s local storage, separated by account. Clearing site data removes these bookmarks. They do not sync between devices.
-- Pick episodes or whole seasons on a title page. **Select missing** checks the episode numbers against the library and selects just the gaps for a download or request. Review the selection before sending it.
+- A home page per site with search, genres that keep loading as you scroll, new and popular titles, and a random pick.
+- A page per title with its seasons as a tree: open a season, tick episodes or whole seasons, download the selection or everything.
+- Search suggestions with each title's cover, and Kura's own animated ASCII background (the kanji 蔵), which can be switched off.
 
 **Download** — reliable, several at a time.
 
 - Language and provider per download, or Kura's fallback through your preferred order (German dub, German sub, English sub; VOE, Vidmoly, Filemoon, Doodstream).
-- Live progress grouped by title. Search by title, site or episode code, for example `Frieren S01E003`. Filters count matching episodes, so failures stay visible while the next episode runs.
-- **Pause queue** lets current downloads finish and keeps new jobs waiting, even after a restart. **Resume queue** starts them again.
-- **Retry failed** only retries matching failures. Cancelled episodes have their own retry button. **Clear done** keeps the files and download history. To clear failures or cancellations, choose that filter first.
-- Cancelling a download releases its partial file, then removes the season and series directories only if empty. Other episodes, hidden files and library roots are preserved.
+- A queue with live progress, one entry per title ("2 of 4 episodes downloaded"), filters, search and sort.
 - mkv or mp4, copied by ffmpeg without re-encoding.
 - Each title's trailer in its `trailers` folder, for Jellyfin's Trailers, from TMDB or MyAnimeList via yt-dlp.
 
@@ -43,7 +39,7 @@ Kura (蔵, "storehouse") is a self-hosted web app. You browse AniWorld and Serie
 - Already downloaded titles and episodes are marked with a green check, found by IMDb ID or name, also for files Kura did not download itself.
 - Auto-Sync checks downloaded series for new episodes on a schedule, or right now with one click.
 - Tells Jellyfin to scan just the series folders that got new episodes, once the queue is empty.
-- The 50 newest AniWorld episodes on Discover, and AniWorld's release calendar in its own tab.
+- The 50 newest AniWorld episodes on Home, and AniWorld's release calendar in its own tab.
 - API keys per user, so other programs such as [Musubi](https://github.com/Koxility/musubi) can use Kura; see [docs/API.md](docs/API.md).
 - Answers as a Seerr server for [Pelagica](https://github.com/KartoffelChipss/pelagica): people log in with Jellyfin, get anime suggested from what they watched (via TMDB), and their requests land in Kura; see [Pelagica](docs/wiki/Pelagica.md).
 
@@ -92,19 +88,18 @@ To update, run `docker compose pull && docker compose up -d`. The top bar shows 
 
 1. Open `http://<your server>:8787` and create the admin account. It needs the setup code Kura writes to its log at start (`docker compose logs kura`), so nobody else who reaches the page first can claim your server.
 2. Set up the first library: a name and a folder. With Docker this is a path inside the container, like `/media`. Kura creates the folder if it does not exist.
-3. Search for a title on Discover, open it, pick episodes or seasons and press Download.
+3. Search for a title on Home, open it, pick episodes or seasons and press Download.
 4. Add more users under Settings → Administration → Users. They can browse and request; you decide in Request.
 
 ## Using Kura
 
 | Page | Admin | User |
 |---|---|---|
-| Discover | Browse, search, download, latest episodes | Browse, search, request, latest episodes |
-| Saved | Browser bookmarks | Browser bookmarks |
-| Library | Browse folders, jump to a parent, filter names and see file sizes | – |
+| Home | Browse, search, download, latest episodes | Browse, search, request, latest episodes |
+| Library | The libraries as a folder tree | – |
 | Auto-Sync | Tracked titles, Sync now, exclusions | – |
-| Queue | Watch, pause, resume, cancel, retry, clear | Watch |
-| Requests | Accept or reject | Own requests and their status |
+| Queue | Watch, cancel, retry, clear | Watch |
+| Request | Accept or reject | Own requests and their status |
 | Calendar | AniWorld's release calendar | AniWorld's release calendar |
 | Settings | Downloads, libraries, sites, Auto-Sync, Jellyfin, users, theme, administration | Own account, theme |
 
@@ -141,21 +136,12 @@ The web app talks to a JSON API under `/api/v1`, authenticated with the session 
 | `GET /search?q=…&site=…` | Search one or all sites |
 | `GET /series/{site}/{slug}` | A title with its seasons |
 | `GET /series/{site}/{slug}/seasons/{n}` | Episodes of a season |
-| `GET /queue`, `POST /queue` | Full history or queue episodes (admin) |
-| `GET /queue/view` | Visible episodes and pause state |
-| `PUT /queue/pause`, `POST /queue/batch` | Pause, resume or act on matching episode IDs (admin) |
+| `GET /queue`, `POST /queue` | The queue; queue episodes (admin) |
+| `PUT /queue/pause`, `POST /queue/batch` | Pause or resume the queue, act on many downloads at once (admin) |
 | `GET /requests`, `POST /requests` | Requests |
 | `GET /events` | Live progress as Server-Sent Events |
 
 [`crates/kura/src/api.rs`](crates/kura/src/api.rs) lists every route.
-
-## Architecture
-
-Kura runs as one Rust binary with an embedded React app and SQLite database. The HTTP layer checks roles. [Queue logic](crates/kura-core/src/queue.rs) coordinates workers and publishes changes. [SQLite](crates/kura-store/src/lib.rs) commits each series selection together and checks the pause flag when claiming work. The [web queue](web/src/queue) combines a snapshot with live progress events.
-
-The [navigation](web/src/Navigation.tsx) keeps the main links across the top. On narrow screens **Menu** opens under the header. Each library location has its own URL, so browser history works between folders. Queue events refresh the active folder after downloads and cancellations.
-
-On first start this build adds queue state and indexes to SQLite. Back up the data directory with Kura stopped before upgrading. Use that backup if you roll back to an older binary. No new environment variables are needed.
 
 ## Documentation
 
@@ -165,18 +151,25 @@ On first start this build adds queue state and indexes to SQLite. Back up the da
 
 ## Contributing
 
-Bug reports and ideas are welcome in the [issue tracker](https://github.com/Koxility/kura/issues). For code changes, `bun run dev` in `web/` serves the web app with hot reload and passes `/api` on to a server started with `cargo run -p kura`. Build the web app before running the server tests so the embedded files are available.
+Bug reports and ideas are welcome in the [issue tracker](https://github.com/Koxility/kura/issues). For code changes, `bun run dev` in `web/` serves the web app with hot reload and passes `/api` on to a server started with `cargo run -p kura`. These three have to pass before a pull request:
 
 ```bash
-(cd web && bun install --frozen-lockfile && bun test && bun run build)
 cargo fmt --all --check
-cargo check --workspace --all-targets --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo build --release --locked -p kura
 ```
 
-The web build runs strict TypeScript checks for browser code and Bun tests. Run `bun run typecheck` in `web/` to check both without building assets. The [development guide](docs/wiki/Development.md) describes optional live checks.
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+```bash
+cargo test --workspace
+```
+
+Tests that talk to the real sites and providers are skipped by default:
+
+```bash
+cargo test -p kura-sites -p kura-hosters -- --ignored
+```
 
 ## Legal disclaimer
 

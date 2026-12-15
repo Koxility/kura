@@ -16,13 +16,7 @@ cd web && bun install && bun run dev
 
 ## Checks
 
-Build the web app before running the Rust tests. CI runs these checks on pushes to master and pull requests.
-
-```bash
-(cd web && bun install --frozen-lockfile && bun test && bun run build)
-```
-
-The build includes strict type checks for the app and tests. The standalone command is `bun run typecheck` in `web/`.
+These run in CI on every push and pull request, and must pass before a merge:
 
 ```bash
 cargo fmt --all --check
@@ -39,12 +33,8 @@ cargo test --workspace
 Tests that talk to the real sites and providers are skipped by default. Run them after a site or provider changes:
 
 ```bash
-cargo test -p kura-sites live_site_still_matches_the_parsers -- --ignored
-cargo test -p kura-hosters live_hosters_still_resolve -- --ignored
-cargo test -p kura-core github_names_the_latest_release -- --ignored
+cargo test -p kura-sites -p kura-hosters -- --ignored
 ```
-
-Three additional ignored checks need private test inputs. Provide them only in a local test environment. They are optional and have no effect on a normal build.
 
 ## Releasing
 
