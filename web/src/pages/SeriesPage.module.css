@@ -36,10 +36,31 @@
   margin-bottom: 24px;
 }
 
+.inventory {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  max-width: 860px;
+  margin: 40px auto 0;
+  color: var(--text-2);
+  font-size: var(--size-s);
+}
+
+.inventory span {
+  margin-right: auto;
+}
+
+.result {
+  margin-left: 8px;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 /* Seasons as a tree, each season a row that opens to its episodes. */
 .tree {
   max-width: 860px;
-  margin: 48px auto 0;
+  margin: 12px auto 0;
   padding: 0;
   list-style: none;
   border-top: 1px solid var(--line);
@@ -133,13 +154,17 @@
     width: 120px;
   }
 
-  .tree {
-    margin-top: 32px;
+  .inventory {
+    margin-top: 24px;
   }
 
   .seasonToggle {
     gap: 8px;
-    white-space: nowrap;
+    flex-wrap: wrap;
+  }
+
+  .seasonToggle > span:nth-child(2) {
+    min-width: max-content;
   }
 
   .seasonToggle > span:not(:first-child, :nth-child(2)) {
