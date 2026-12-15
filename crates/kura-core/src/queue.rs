@@ -111,30 +111,35 @@ impl Core {
             })
             .collect();
 
-        let mut queued = 0;
-        for (season, number) in episodes {
-            let episode = EpisodeId {
+        let episodes: Vec<_> = episodes
+            .into_iter()
+            .map(|(season, number)| EpisodeId {
                 site,
                 slug: slug.to_owned(),
                 season,
                 number,
-            };
-            let new = NewJob {
-                episode: &episode,
+            })
+            .collect();
+        let now = auth::now();
+        let jobs: Vec<_> = episodes
+            .iter()
+            .map(|episode| NewJob {
+                episode,
                 series_title: &series.summary.title,
                 user_id: Some(user_id),
                 language: choices.language,
                 hoster: choices.hoster.as_deref(),
                 dir: &dir,
                 imdb_id: Some(imdb_id),
-                now: auth::now(),
-                replace_done: gone.contains(&(season, number)),
+                now,
+                replace_done: gone.contains(&(episode.season, episode.number)),
                 replaces: &[],
-            };
-            // An episode picked twice, alone and with its season, is queued once.
-            queued += usize::from(self.store.enqueue(&new)?.is_some());
+            })
+            .collect();
+        let queued = self.store.enqueue_many(&jobs)?;
+        if queued > 0 {
+            self.changed();
         }
-        self.changed();
         Ok(queued)
     }
 

@@ -336,7 +336,7 @@ impl Store {
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
-        // Every method is a single statement, so a panic elsewhere leaves nothing half-written.
+        // Writes use single statements or transactions that roll back on drop.
         self.conn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -1047,10 +1047,25 @@ impl Store {
     /// episode is queued again with the new choices, a done one too with `replace_done`;
     /// `None` means it is already queued, running or done.
     pub fn enqueue(&self, new: &NewJob) -> Result<Option<i64>> {
-        Ok(self
-            .conn()
-            .query_row(
-                "INSERT INTO jobs (site, slug, season, episode, series_title, user_id,
+        Self::insert_job(&self.conn(), new)
+    }
+
+    /// The entire selection is committed together, or rolled back on the first failure.
+    /// A duplicate is a successful no-op and does not increase the count.
+    pub fn enqueue_many(&self, jobs: &[NewJob<'_>]) -> Result<usize> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut queued = 0;
+        for new in jobs {
+            queued += usize::from(Self::insert_job(&tx, new)?.is_some());
+        }
+        tx.commit()?;
+        Ok(queued)
+    }
+
+    fn insert_job(conn: &Connection, new: &NewJob<'_>) -> Result<Option<i64>> {
+        let mut insert = conn.prepare_cached(
+            "INSERT INTO jobs (site, slug, season, episode, series_title, user_id,
                                    language, hoster, dir, queued_at, imdb_id, replaces)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13)
                  ON CONFLICT (site, slug, season, episode) DO UPDATE
@@ -1061,6 +1076,9 @@ impl Store {
                          replaces = excluded.replaces
                      WHERE state IN ('failed', 'cancelled') OR (?12 AND state = 'done')
                  RETURNING id",
+        )?;
+        Ok(insert
+            .query_row(
                 params![
                     new.episode.site.as_str(),
                     new.episode.slug,
@@ -1924,6 +1942,25 @@ mod tests {
         assert_eq!(update(RetryCancelled), [ids[3]]);
         assert!(update(ClearFailed).is_empty());
         assert_eq!(store.jobs().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn selections_commit_once_and_roll_back_together_on_error() {
+        let (store, admin) = store_with_admin();
+        let (first, next) = (episode(1), episode(2));
+        // A missing user violates the foreign key after the first insert.
+        let invalid = [new_job(&first, admin.id), new_job(&next, admin.id + 1)];
+        assert!(store.enqueue_many(&invalid).is_err());
+        assert!(store.jobs().unwrap().is_empty());
+
+        let valid = [
+            new_job(&first, admin.id),
+            new_job(&next, admin.id),
+            new_job(&first, admin.id),
+        ];
+        assert_eq!(store.enqueue_many(&valid).unwrap(), 2);
+        assert_eq!(store.enqueue_many(&valid).unwrap(), 0);
+        assert_eq!(store.jobs().unwrap().len(), 2);
     }
 
     #[test]
