@@ -281,6 +281,22 @@
   opacity: 1;
 }
 
+/* A cover under the pointer: a violet glow beneath it, and its title lights up. */
+.card[data-lit] .lift {
+  box-shadow:
+    0 22px 40px -18px rgb(0 0 0 / 90%),
+    0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 10px 40px -8px var(--glow);
+}
+
+.card .cardTitle {
+  transition: color 180ms ease-out;
+}
+
+.card[data-lit] .cardTitle {
+  color: var(--accent);
+}
+
 /* While titles load: covers shimmer in a wave. */
 .skeleton {
   list-style: none;

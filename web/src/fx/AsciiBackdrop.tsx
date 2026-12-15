@@ -69,7 +69,9 @@ export function KanjiAnchor({ className, pulse }: { className?: string; pulse?: 
  * Kura's backdrop over the whole window: faint ASCII dust drifting everywhere, the kanji 蔵
  * wherever a KanjiAnchor sits, a small lens around the pointer that brightens and rewrites
  * the characters it passes, and now and then a scan line. Behind everything, never in the
- * way. `dust` off leaves only the kanji, e.g. when the person's own theme draws a background.
+ * way. Over something to click, the lens steps aside and that element lights itself up with
+ * a spotlight that follows the pointer (data-lit, base.css), so text never sits on ASCII.
+ * `dust` off leaves only the kanji, e.g. when the person's own theme draws a background.
  * Still, redrawn only on scroll and resize, when reduced motion is asked for.
  */
 export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
@@ -104,14 +106,8 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
     let dustChars: string[] = [];
     let pointer = { x: -9999, y: -9999 };
     let lensPower = 0;
-    // The lens is a soft rounded box: a small one around the pointer (the dot), or one the
-    // size of what the pointer is over. It eases from the box it had to the one it wants,
-    // over a fixed time, so a change never jumps.
+    // What the pointer is over, lit by the page itself (base.css), not by the backdrop.
     let target: HTMLElement | null = null;
-    const DOT = 0;
-    let shape = { x: 0, y: 0, w: DOT, h: DOT };
-    let from = shape;
-    let changed = 0;
     let frame = 0;
     let last = 0;
     let visible = !document.hidden;
@@ -171,64 +167,44 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
       return anchor.mask;
     }
 
-    /** Where the lens wants to be: the target's box, or the dot at the pointer. */
-    function goal() {
-      if (target) {
-        // The plate reaches this far past the target (base.css, --lit-spread).
-        const r = target.getBoundingClientRect();
-        return { x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 };
-      }
-      return { x: pointer.x, y: pointer.y, w: DOT, h: DOT };
-    }
-
-    /** Picks the target under the pointer and moves the lens towards it. Once a frame. */
-    function updateLens(now: number) {
-      lensPower += ((pointer.x > -9000 ? 1 : 0) - lensPower) * 0.12;
-      const next = pointer.x > -9000 ? targetAt(pointer.x, pointer.y) : null;
+    /** Lights up what the pointer is over: marks it with data-lit, how depending on what it
+     *  is, and tells it where the pointer is inside it, for its spotlight. Called on every
+     *  pointer move and scroll, so the light follows the pointer smoothly. */
+    function light() {
+      const next = pointer.x > -9000 && withDust.current ? targetAt(pointer.x, pointer.y) : null;
       if (next !== target) {
         target?.removeAttribute("data-lit");
         target = next;
-        from = shape;
-        changed = now;
-        // The target lights up itself (base.css): on a plate of its own if it has no
-        // background, else with a ring. The plate covers the backdrop, so its text stays clear.
-        if (target && withDust.current) {
+        if (target) {
           const fill = getComputedStyle(target).backgroundColor;
           const clear = fill === "transparent" || /rgba\(.*,\s*0\)$/.test(fill);
-          const field = target.matches("input, select, textarea");
-          target.setAttribute("data-lit", clear && !field ? "plate" : "ring");
+          const kind = target.querySelector("img")
+            ? "cover"
+            : clear && !target.matches("input, select, textarea")
+              ? "plate"
+              : "ring";
+          target.setAttribute("data-lit", kind);
         }
       }
-      // Grows into a box in 0.42 s, back to the dot in 0.3 s, eased out.
-      const t = Math.min(1, (now - changed) / (target ? 420 : 300));
-      const k = 1 - (1 - t) ** 3;
-      const to = goal();
-      shape = {
-        x: from.x + (to.x - from.x) * k,
-        y: from.y + (to.y - from.y) * k,
-        w: from.w + (to.w - from.w) * k,
-        h: from.h + (to.h - from.h) * k,
-      };
+      if (target) {
+        const r = target.getBoundingClientRect();
+        target.style.setProperty("--mx", `${pointer.x - r.left}px`);
+        target.style.setProperty("--my", `${pointer.y - r.top}px`);
+      }
     }
 
-    /** How much the lens touches a point, 0 to 1. Around the pointer: the dot, bright in the
-     *  middle. Around a target: an aura just outside its plate, wild and flickering, never
-     *  behind it, so nothing on the plate has to compete with it. Between the two it blends
-     *  by the lens's size. */
+    /** The dot around the pointer, 0 to 1: bright in the middle, a wobbling edge. It fades
+     *  out over what is lit, which has its own light. Called once a frame. */
+    function updateLens() {
+      lensPower += ((pointer.x > -9000 && !target ? 1 : 0) - lensPower) * 0.15;
+    }
+
     function lensAt(x: number, y: number, time: number) {
       if (lensPower < 0.01) return 0;
-      const dx = Math.max(shape.x - x, 0, x - (shape.x + shape.w));
-      const dy = Math.max(shape.y - y, 0, y - (shape.y + shape.h));
-      const outside = Math.hypot(dx, dy);
-      if (outside > 60) return 0;
+      const distance = Math.hypot(x - pointer.x, y - pointer.y);
+      if (distance > 60) return 0;
       const wobble = noise(x * 0.06 + time * 1.4, y * 0.09 - time * 1.1) - 0.5;
-      const dot = Math.exp(-((outside + wobble * 18) ** 2) / (2 * 18 * 18));
-      const blend = Math.min(1, Math.min(shape.w, shape.h) / 40);
-      if (blend === 0) return lensPower * dot;
-      const flicker = fbm(x * 0.05 + time * 0.9, y * 0.08 - time * 0.7);
-      const aura =
-        outside > 0 ? Math.exp(-((outside - 4 + wobble * 6) ** 2) / (2 * 3.5 * 3.5)) * (0.55 + 0.45 * flicker) : 0;
-      return lensPower * (dot * (1 - blend) + aura * blend);
+      return lensPower * Math.exp(-((distance + wobble * 18) ** 2) / (2 * 18 * 18));
     }
 
     function render(now: number) {
@@ -239,7 +215,7 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
       const time = still ? 0 : now / 1000;
       // A soft scan line crosses the window every twelve seconds.
       const scan = still ? -999 : ((time % 12) / 12) * (height + 300) - 150;
-      if (!still) updateLens(now);
+      if (!still) updateLens();
 
       const groups = new Map<string, number[]>();
       const add = (fill: string, x: number, y: number, char: string) => {
@@ -360,10 +336,13 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
     const redraw = () => render(performance.now());
     const onPointer = (event: PointerEvent) => {
       pointer = event.pointerType === "touch" ? { x: -9999, y: -9999 } : { x: event.clientX, y: event.clientY };
+      light();
     };
     const onLeave = () => {
       pointer = { x: -9999, y: -9999 };
+      light();
     };
+    const onScroll = () => light();
     const onVisibility = () => {
       visible = !document.hidden;
     };
@@ -390,6 +369,7 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
     document.addEventListener("visibilitychange", onVisibility);
     if (!still) {
       window.addEventListener("pointermove", onPointer, { passive: true });
+      window.addEventListener("scroll", onScroll, { passive: true });
       document.documentElement.addEventListener("pointerleave", onLeave);
     }
     return () => {
@@ -399,6 +379,7 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
       window.removeEventListener("scroll", redraw);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pointermove", onPointer);
+      window.removeEventListener("scroll", onScroll);
       document.documentElement.removeEventListener("pointerleave", onLeave);
     };
   }, []);

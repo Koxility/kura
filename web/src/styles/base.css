@@ -58,27 +58,29 @@ a {
     0 0 12px var(--bg);
 }
 
-/* What the pointer is over, while the ASCII lens runs: a plate of its own, tinted with the
-   accent and edged in it, reaching a little past the element without moving anything. It
-   hides the backdrop behind it, so text on it reads as clearly as anywhere. Elements with a
-   background of their own keep it and get only the edge. */
+/* What the pointer is over, while the ASCII backdrop runs (AsciiBackdrop sets data-lit):
+   a dark plate with a soft violet spotlight that follows the pointer inside it (--mx, --my),
+   and a fine edge. No characters behind text: it reads as clearly as anywhere. Elements with
+   a background of their own keep it and get the edge and a glow; covers get the glow. */
 [data-lit] {
-  --lit-plate: color-mix(in srgb, var(--accent) 11%, var(--bg));
-  --lit-edge: color-mix(in srgb, var(--accent) 45%, transparent);
   transition:
-    background-color 200ms ease-out,
-    box-shadow 200ms ease-out;
+    background-color 180ms ease-out,
+    box-shadow 220ms ease-out,
+    color 180ms ease-out;
 }
 
 [data-lit="plate"] {
-  background-color: var(--lit-plate);
-  box-shadow:
-    0 0 0 6px var(--lit-plate),
-    0 0 0 7px var(--lit-edge);
+  background-color: var(--hover);
+  background-image: radial-gradient(
+    220px circle at var(--mx, 50%) var(--my, 50%),
+    color-mix(in srgb, var(--accent) 16%, transparent),
+    transparent 70%
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 [data-lit="ring"] {
   box-shadow:
-    0 0 0 6px color-mix(in srgb, var(--accent) 8%, transparent),
-    0 0 0 7px var(--lit-edge);
+    0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent),
+    0 0 22px -6px var(--glow);
 }
