@@ -33,7 +33,7 @@ button.entry {
 }
 
 button.entry:hover {
-  background: var(--hover);
+  background: var(--hover-fill);
 }
 
 .root {

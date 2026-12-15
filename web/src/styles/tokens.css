@@ -8,6 +8,8 @@
   --bg: #0a0a0a;
   --surface: #141414;
   --hover: #1c1c1c;
+  /* Under what the pointer is over. Clear while the ASCII lens lights it up instead. */
+  --hover-fill: var(--hover);
   --line: #262626;
 
   --text: #f5f5f5;
@@ -55,4 +57,8 @@
 
 :root[data-backdrop="halo"] {
   --control-fill: var(--bg);
+}
+
+:root[data-lens] {
+  --hover-fill: transparent;
 }

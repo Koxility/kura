@@ -103,7 +103,7 @@
 }
 
 .episode:hover {
-  background: var(--hover);
+  background: var(--hover-fill);
 }
 
 .when {

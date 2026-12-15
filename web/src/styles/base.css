@@ -57,3 +57,11 @@ a {
     0 0 6px var(--bg),
     0 0 12px var(--bg);
 }
+
+/* Text over the lens stays readable: a tight dark glow around each letter, like subtitles. */
+:root[data-lens] main :is(a, button, label, [data-lens]):hover {
+  text-shadow:
+    0 0 2px var(--bg),
+    0 0 6px var(--bg),
+    0 0 12px var(--bg);
+}
