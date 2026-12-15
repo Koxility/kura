@@ -4,20 +4,35 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-15
+
+A new look with an animated ASCII background, covers in the search suggestions, and each title's trailer for Jellyfin.
+
 ### Added
 
-- Persistent pause and resume, episode-level queue filters, scoped batch controls and a visible-only queue API.
-- Select missing episodes from a title page for downloads or requests.
+- **Trailers for Jellyfin.** Once the first episode of a title is downloaded, Kura fetches its trailer into a `trailers` folder next to its seasons (`<Title> [imdbid-…]/trailers/<Title> - Trailer.mkv`), where Jellyfin shows it under Trailers. With a TMDB key (set under Pelagica) the trailer comes from TMDB by the title's IMDb ID, German before English before Japanese; without one, anime get theirs from MyAnimeList (Jikan), only when the name matches exactly. It is downloaded from YouTube with yt-dlp, which the Docker image now brings along with Deno, the JavaScript runtime it needs; from source, install both or point `KURA_YTDLP` at yt-dlp. A failed trailer only leaves a line in the log. *Settings → Downloads → Download the trailer of each title*, on by default.
+- **Kura's own ASCII background.** The kanji 蔵 in drifting ASCII behind the name on Home and the login pages, faint dust across every page, and a small glow around the pointer. It is every account's background now, saved themes included; scenes from ascii.rest stay to pick from under *Settings → Theme*. Switching the background off takes every animated touch with it, and Kura looks as before.
+- **Covers in the search suggestions.** Every suggestion shows its title's cover, and the picked one shows large beside the list with its story; a title whose page has no cover is left out. Ideas type themselves out in the empty field.
+- **Links to the title on its site and on IMDb** on every title page.
+- **Queue controls in the API**: pause and resume the whole queue, also across restarts (`PUT /queue/pause`), act on many downloads at once (`POST /queue/batch`), and the visible downloads with the pause state (`GET /queue/view`). See [docs/API.md](docs/API.md).
+- A test mail server to try password resets: `docker-compose.mail-test.yaml` starts Mailpit next to Kura.
 
 ### Changed
 
-- Series selections commit together. Title lookups read only that series' finished jobs.
-- Load secondary pages and background effects on demand. Limit concurrent season reads and reuse the results across the title page.
+- **What the pointer is over lights up**: rows, chips and buttons on a soft plate with a spotlight that follows the pointer, covers with a glow and a slight tilt. A queue row opens with a click anywhere on it, an episode row on a title page picks its episode the same way.
+- **Headings write themselves in**, calmly, without moving anything around them. Loading shows a spinner, running downloads a block progress bar.
+- A selection of episodes is queued together or not at all, and a title page looks up only that series' finished downloads.
 
 ### Fixed
 
+- The header of a title page no longer jumps while the page settles, e.g. with a long title.
 - A season with unrelated extra files no longer looks complete when a listed episode is missing.
-- Cancelled jobs finish shutting down before a retry can start. Incremental builds pick up new web files and commits.
+- A cancelled download finishes shutting down before a retry can start; its partial file goes, and empty season and series folders with it.
+- Incremental builds pick up new web files and commits.
+
+### Upgrading
+
+On first start, Kura adds the queue's pause state and new indexes to its database, and switches saved themes to Kura's own background. Back up the data folder with Kura stopped before upgrading, and use that backup if you go back to 1.8.0.
 
 ## [1.8.0] - 2026-12-14
 
@@ -494,7 +509,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/Koxility/kura/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Koxility/kura/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/Koxility/kura/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Koxility/kura/compare/v1.6.0...v1.7.0
