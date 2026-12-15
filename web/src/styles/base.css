@@ -6,6 +6,9 @@
 
 body {
   margin: 0;
+  /* Full-width effects (the ASCII kanji, a title's blurred cover) span 100vw, which counts the
+     scrollbar: nothing may scroll sideways because of them. */
+  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
   font: 400 var(--size-m) / 1.5 var(--font);
