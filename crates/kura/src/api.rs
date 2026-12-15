@@ -235,7 +235,9 @@ impl From<CoreError> for ApiError {
             CoreError::MailNotSetUp => StatusCode::SERVICE_UNAVAILABLE,
             CoreError::Conflict(_) => StatusCode::CONFLICT,
             CoreError::Mail(_) => StatusCode::BAD_GATEWAY,
-            CoreError::Jellyfin(_) | CoreError::Tmdb(_) => StatusCode::BAD_GATEWAY,
+            CoreError::Jellyfin(_) | CoreError::Tmdb(_) | CoreError::Imdb(_) => {
+                StatusCode::BAD_GATEWAY
+            }
             CoreError::SeerrOff => StatusCode::SERVICE_UNAVAILABLE,
             // The site did not answer or changed its pages.
             CoreError::Site(_) => StatusCode::BAD_GATEWAY,

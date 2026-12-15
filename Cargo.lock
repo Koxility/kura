@@ -1280,6 +1280,7 @@ dependencies = [
  "kura-store",
  "lettre",
  "reqwest",
+ "scraper",
  "serde",
  "serde_json",
  "sha2",

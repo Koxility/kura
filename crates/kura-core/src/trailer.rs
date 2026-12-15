@@ -1,11 +1,11 @@
 //! A title's trailer next to its episodes, where Jellyfin plays it under Trailers:
 //! `<series folder>/trailers/<Title> - Trailer.<ext>`.
 //!
-//! Once an episode of a title is saved and its folder has no trailer yet, Kura looks for one
-//! in the background: on TMDB by the title's IMDb ID when a TMDB key is set (Settings →
-//! Pelagica), else on Jikan, MyAnimeList's free API, by name. Both point to YouTube, which
-//! `yt-dlp` downloads. A missing `yt-dlp`, no trailer or a failed download only leaves a line
-//! in the log; the episodes never wait for it.
+//! Look up a real title ID on IMDb first, then use TMDB or MyAnimeList (YouTube).
+//! All work runs after the episode has been saved. A failed attempt cannot publish
+//! a partial video or block another provider.
+
+mod imdb;
 
 use std::{
     collections::HashSet,
@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use kura_domain::{Job, OutputFormat, SiteId};
+use kura_domain::{Job, OutputFormat, Settings, SiteId};
 use serde::Deserialize;
 use tokio::process::Command;
 
@@ -24,7 +24,7 @@ use crate::{Core, safe_name};
 /// Jikan, MyAnimeList's free API; tests point Kura elsewhere.
 const JIKAN_URL: &str = "https://api.jikan.moe/v4";
 
-/// The program that downloads from YouTube, unless `KURA_YTDLP` names another.
+/// The program that downloads the video, unless `KURA_YTDLP` names another.
 const YTDLP: &str = "yt-dlp";
 
 /// A trailer download stops after this long.
@@ -37,6 +37,7 @@ const VIDEOS: [&str; 4] = ["mkv", "mp4", "webm", "m4v"];
 /// episodes finishing together start one download, and where to ask.
 pub(crate) struct Trailers {
     busy: Mutex<HashSet<PathBuf>>,
+    imdb: Mutex<String>,
     jikan: Mutex<String>,
     program: Mutex<String>,
 }
@@ -45,6 +46,7 @@ impl Default for Trailers {
     fn default() -> Self {
         Self {
             busy: Mutex::default(),
+            imdb: Mutex::new(imdb::BASE.to_owned()),
             jikan: Mutex::new(JIKAN_URL.to_owned()),
             program: Mutex::new(std::env::var("KURA_YTDLP").unwrap_or_else(|_| YTDLP.to_owned())),
         }
@@ -103,11 +105,7 @@ impl Core {
         let job = job.clone();
         let series = series.to_owned();
         tokio::spawn(async move {
-            let key = settings.seerr.tmdb_key.trim().to_owned();
-            match core
-                .download_trailer(&job, &series, &key, settings.output_format)
-                .await
-            {
+            match core.download_trailer(&job, &series, &settings).await {
                 Ok(path) => tracing::info!(
                     "saved the trailer of {} at {}",
                     job.series_title,
@@ -119,74 +117,58 @@ impl Core {
         });
     }
 
+    /// Also used by the admin connection test, without writing a file.
+    pub async fn imdb_trailer(&self, id: &str) -> crate::Result<Option<String>> {
+        let base = self
+            .trailers
+            .imdb
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        imdb::lookup(&base, id).await
+    }
+
     async fn download_trailer(
         &self,
         job: &Job,
         series: &Path,
-        tmdb_key: &str,
-        format: OutputFormat,
+        settings: &Settings,
     ) -> Result<PathBuf, String> {
         let program = self.trailers.program();
-        // Asked first, so nothing is looked up for a download that cannot happen.
         if !runs(&program).await {
             return Err(format!("{program} is not installed"));
         }
-        let video = self
-            .find_trailer(job, tmdb_key)
-            .await
-            .ok_or("neither TMDB nor MyAnimeList lists a trailer")?;
         let folder = series.join("trailers");
-        tokio::fs::create_dir_all(&folder)
-            .await
-            .map_err(|err| format!("could not create {}: {err}", folder.display()))?;
         let name = safe_name(&job.series_title).unwrap_or_else(|| job.episode.slug.clone());
-        let target = folder.join(format!("{name} - Trailer.{}", format.as_str()));
-        let template = folder.join(format!("{name} - Trailer.%(ext)s"));
-        let download = Command::new(&program)
-            .args([
-                "--no-playlist",
-                "--no-progress",
-                "--quiet",
-                // The best picture up to 1080p with its sound, in one file.
-                "--format",
-                "bv*[height<=1080]+ba/b[height<=1080]/b",
-                "--merge-output-format",
-                format.as_str(),
-                "--output",
-            ])
-            .arg(&template)
-            .arg(format!("https://www.youtube.com/watch?v={video}"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .output();
-        let output = tokio::time::timeout(DOWNLOAD_TIMEOUT, download)
+        let id = job.imdb_id.as_deref().filter(|id| imdb::valid_title(id));
+        if settings.imdb_trailers
+            && let Some(id) = id
+        {
+            match self.imdb_trailer(id).await {
+                Ok(Some(url)) => {
+                    match save_video(&program, &url, &folder, &name, settings.output_format).await {
+                        Ok(path) => return Ok(path),
+                        Err(err) => tracing::info!("IMDb trailer download for {id} failed: {err}"),
+                    }
+                }
+                Ok(None) => tracing::info!("IMDb lists no trailer for {id}"),
+                Err(err) => tracing::info!("IMDb lookup for {id} failed: {err}"),
+            }
+        }
+        let video = self
+            .youtube_trailer(job, id, settings.seerr.tmdb_key.trim())
             .await
-            .map_err(|_| "the download took too long".to_owned())?
-            .map_err(|err| format!("{program} did not start: {err}"))?;
-        if !output.status.success() {
-            let said = String::from_utf8_lossy(&output.stderr);
-            let last = said
-                .lines()
-                .rev()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or("");
-            return Err(format!("{program} failed: {last}"));
-        }
-        if has_trailer(&folder) {
-            Ok(target)
-        } else {
-            Err(format!("{program} left no video in {}", folder.display()))
-        }
+            .ok_or("no trailer available from the enabled sources")?;
+        let url = format!("https://www.youtube.com/watch?v={video}");
+        save_video(&program, &url, &folder, &name, settings.output_format).await
     }
 
-    /// A YouTube video ID for the title's trailer.
-    async fn find_trailer(&self, job: &Job, tmdb_key: &str) -> Option<String> {
-        let imdb = job
-            .imdb_id
-            .as_deref()
-            .filter(|id| kura_domain::is_imdb_id(id));
+    async fn youtube_trailer(
+        &self,
+        job: &Job,
+        imdb: Option<&str>,
+        tmdb_key: &str,
+    ) -> Option<String> {
         if !tmdb_key.is_empty()
             && let Some(imdb) = imdb
         {
@@ -206,23 +188,94 @@ impl Core {
         None
     }
 
-    /// Points the trailer search at another Jikan and another program, for tests.
+    /// Use local providers and an executable fixture in tests.
     #[cfg(test)]
-    pub(crate) fn set_trailer_sources(&self, jikan: &str, program: &str) {
+    pub(crate) fn set_trailer_sources(&self, imdb: &str, jikan: &str, program: &str) {
+        *self.trailers.imdb.lock().unwrap() = imdb.to_owned();
         *self.trailers.jikan.lock().unwrap() = jikan.to_owned();
         *self.trailers.program.lock().unwrap() = program.to_owned();
     }
+}
+
+/// Use a separate staging directory for each attempt. A failed IMDb download must
+/// never be resumed with YouTube bytes, or be mistaken for a finished trailer.
+async fn save_video(
+    program: &str,
+    url: &str,
+    folder: &Path,
+    name: &str,
+    format: OutputFormat,
+) -> Result<PathBuf, String> {
+    tokio::fs::create_dir_all(folder)
+        .await
+        .map_err(|err| format!("could not create {}: {err}", folder.display()))?;
+    let staging = tempfile::Builder::new()
+        .prefix(".kura-")
+        .tempdir_in(folder)
+        .map_err(|err| format!("could not stage trailer: {err}"))?;
+    let download = Command::new(program)
+        .args([
+            "--no-playlist",
+            "--no-progress",
+            "--quiet",
+            // The best picture up to 1080p with its sound, in one file.
+            "--format",
+            "bv*[height<=1080]+ba/b[height<=1080]/b",
+            "--merge-output-format",
+            format.as_str(),
+            "--remux-video",
+            format.as_str(),
+            "--paths",
+        ])
+        .arg(staging.path())
+        .args(["--output", "video.%(ext)s"])
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(DOWNLOAD_TIMEOUT, download)
+        .await
+        .map_err(|_| "the download took too long".to_owned())?
+        .map_err(|err| format!("{program} did not start: {err}"))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        let last = said
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("");
+        return Err(format!("{program} failed: {last}"));
+    }
+
+    let video = staging.path().join(format!("video.{}", format.as_str()));
+    if !video
+        .metadata()
+        .is_ok_and(|file| file.is_file() && file.len() > 0)
+    {
+        return Err(format!("{program} left no playable output"));
+    }
+    let target = folder.join(format!("{name} - Trailer.{}", format.as_str()));
+    if has_trailer(folder) {
+        return Err("a trailer was already added during the download".into());
+    }
+    tokio::fs::rename(video, &target)
+        .await
+        .map_err(|err| format!("could not save trailer: {err}"))?;
+    Ok(target)
 }
 
 /// Whether a folder holds a video already.
 fn has_trailer(folder: &Path) -> bool {
     std::fs::read_dir(folder).is_ok_and(|entries| {
         entries.flatten().any(|entry| {
-            entry
-                .path()
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| VIDEOS.contains(&ext.to_ascii_lowercase().as_str()))
+            entry.path().is_file()
+                && entry
+                    .path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| VIDEOS.contains(&ext.to_ascii_lowercase().as_str()))
         })
     })
 }
