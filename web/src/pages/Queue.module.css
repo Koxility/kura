@@ -44,6 +44,11 @@
   padding: 8px 0;
 }
 
+/* As wide as an episode code, so the rows line up. */
+.trailer {
+  min-width: 7ch;
+}
+
 .message > p {
   margin: 0;
 }

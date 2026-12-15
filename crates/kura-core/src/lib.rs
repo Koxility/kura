@@ -50,6 +50,7 @@ use serde::Serialize;
 pub use sync::{RunReport, SyncStatus, TitleCheck, TrackedTitle, Trigger, Waiting};
 pub use theme::{MOST_MUSIC_BYTES, Music};
 use tokio::sync::{Notify, broadcast};
+pub use trailer::{TrailerState, TrailerTask};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -82,9 +83,6 @@ pub enum CoreError {
     /// TMDB did not answer or refused; the text is shown.
     #[error("{0}")]
     Tmdb(String),
-    /// IMDb did not return usable title metadata.
-    #[error("{0}")]
-    Imdb(String),
     /// The Seerr API for Pelagica is switched off, has no TMDB key, or Jellyfin is not set up.
     #[error("Kura's Seerr API is switched off; an admin turns it on under Settings, Pelagica")]
     SeerrOff,
@@ -115,7 +113,19 @@ pub type Result<T> = std::result::Result<T, CoreError>;
 pub enum Event {
     QueueChanged,
     RequestsChanged,
-    Progress { id: i64, fraction: f64, bytes: u64 },
+    Progress {
+        id: i64,
+        fraction: f64,
+        bytes: u64,
+    },
+    /// A trailer was queued, started or ended: read the trailers again.
+    TrailersChanged,
+    /// How far a title's trailer is, from 0 to 1.
+    TrailerProgress {
+        site: SiteId,
+        slug: String,
+        fraction: f64,
+    },
 }
 
 /// What a download uses when nothing is picked for it.
@@ -709,7 +719,7 @@ impl Core {
 
     /// The folder earlier episodes of a series went to, also from older layouts: later
     /// episodes, and its trailer, join it.
-    fn existing_series_folder(&self, job: &Job) -> Result<Option<PathBuf>> {
+    pub(crate) fn existing_series_folder(&self, job: &Job) -> Result<Option<PathBuf>> {
         let jobs = self
             .store
             .finished_for(job.episode.site, &job.episode.slug)?;

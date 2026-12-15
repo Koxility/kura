@@ -308,6 +308,7 @@ impl Core {
     /// many. They stay known, so nothing is downloaded twice.
     pub fn clear_finished(&self) -> Result<usize> {
         let cleared = self.store.hide_finished()?;
+        self.clear_finished_trailers();
         self.changed();
         Ok(cleared)
     }

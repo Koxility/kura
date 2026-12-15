@@ -482,8 +482,6 @@ pub struct Settings {
     /// Each downloaded title also gets its trailer, in a `trailers` folder next to its
     /// seasons, where Jellyfin plays it.
     pub trailers: bool,
-    /// Look up the trailer on IMDb before trying the YouTube sources.
-    pub imdb_trailers: bool,
 }
 
 /// Kura answering as a Seerr server, so Pelagica can show and request titles. Titles come
@@ -687,7 +685,6 @@ impl Default for Settings {
             backdrop: Backdrop::default(),
             seerr: Seerr::default(),
             trailers: true,
-            imdb_trailers: true,
         }
     }
 }

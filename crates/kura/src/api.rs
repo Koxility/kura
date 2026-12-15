@@ -100,6 +100,7 @@ fn router(core: Arc<Core>) -> Router {
         .route("/series/{site}/{slug}/downloaded", get(downloaded))
         .route("/queue", get(jobs).post(enqueue))
         .route("/queue/view", get(queue_view))
+        .route("/queue/trailers", get(trailers))
         .route("/queue/pause", put(pause_queue))
         .route("/queue/batch", post(update_queue))
         .route("/queue/clear", post(clear_finished))
@@ -139,7 +140,6 @@ fn router(core: Arc<Core>) -> Router {
         .route("/admin/ip", get(public_ip))
         .route("/admin/jellyfin/test", post(test_jellyfin))
         .route("/admin/tmdb/test", post(test_tmdb))
-        .route("/admin/imdb/test", post(test_imdb))
         .route(
             "/admin/aniworld/token",
             put(set_aniworld_token).delete(remove_aniworld_token),
@@ -236,9 +236,7 @@ impl From<CoreError> for ApiError {
             CoreError::MailNotSetUp => StatusCode::SERVICE_UNAVAILABLE,
             CoreError::Conflict(_) => StatusCode::CONFLICT,
             CoreError::Mail(_) => StatusCode::BAD_GATEWAY,
-            CoreError::Jellyfin(_) | CoreError::Tmdb(_) | CoreError::Imdb(_) => {
-                StatusCode::BAD_GATEWAY
-            }
+            CoreError::Jellyfin(_) | CoreError::Tmdb(_) => StatusCode::BAD_GATEWAY,
             CoreError::SeerrOff => StatusCode::SERVICE_UNAVAILABLE,
             // The site did not answer or changed its pages.
             CoreError::Site(_) => StatusCode::BAD_GATEWAY,
@@ -1203,6 +1201,11 @@ async fn jobs(State(core): App, session: Session) -> ApiResult<Json<Vec<Job>>> {
     Ok(Json(jobs))
 }
 
+/// The trailers on their way and those that ended lately, for the queue.
+async fn trailers(State(core): App, _: Session) -> Json<Vec<kura_core::TrailerTask>> {
+    Json(core.trailer_tasks())
+}
+
 #[derive(serde::Serialize)]
 struct QueueView {
     paused: bool,
@@ -1511,21 +1514,6 @@ async fn test_jellyfin(
     Ok(Json(
         json!({ "server": core.test_jellyfin(&jellyfin).await? }),
     ))
-}
-
-#[derive(Deserialize)]
-struct ImdbLookup {
-    imdb_id: String,
-}
-
-/// Test only the IMDb lookup. No queue entry, download or fallback.
-async fn test_imdb(
-    State(core): App,
-    _: Admin,
-    Json(form): Json<ImdbLookup>,
-) -> ApiResult<Json<Value>> {
-    let trailer = core.imdb_trailer(form.imdb_id.trim()).await?;
-    Ok(Json(json!({ "trailer_url": trailer })))
 }
 
 #[derive(Deserialize)]

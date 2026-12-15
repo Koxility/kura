@@ -165,19 +165,19 @@ impl Core {
 
     /// Sync now: checks every tracked series in full and returns how many episodes were
     /// queued.
-    pub async fn sync_once(&self) -> Result<usize> {
+    pub async fn sync_once(self: &Arc<Self>) -> Result<usize> {
         self.sync_run(Trigger::Full).await
     }
 
     /// The scheduled run: reads the sites' lists of new episodes and checks the tracked
     /// series in them. Returns how many episodes were queued.
-    pub async fn sync_feed(&self) -> Result<usize> {
+    pub async fn sync_feed(self: &Arc<Self>) -> Result<usize> {
         self.sync_run(Trigger::Feed).await
     }
 
     /// One run. While a run is under way, another one waits for it and returns its result
     /// instead of checking everything a second time.
-    async fn sync_run(&self, trigger: Trigger) -> Result<usize> {
+    async fn sync_run(self: &Arc<Self>, trigger: Trigger) -> Result<usize> {
         let _run = match self.sync_lock.try_lock() {
             Ok(run) => run,
             Err(_) => {
@@ -201,6 +201,7 @@ impl Core {
             jobs = self.store.jobs()?;
             titles = tracked(&settings, &jobs);
         }
+        self.fetch_missing_trailers(&jobs, &titles);
         let work: Vec<(TitleRef, Scope, Vec<NewEpisode>)> = match trigger {
             Trigger::Full => titles
                 .into_iter()
@@ -252,6 +253,28 @@ impl Core {
             self.changed();
         }
         Ok(report.queued)
+    }
+
+    /// Fetches the trailer of every tracked series whose folder has none yet, also of those
+    /// downloaded before trailers came. A title without one is asked again only hours later.
+    fn fetch_missing_trailers(self: &Arc<Self>, jobs: &[Job], titles: &[TitleRef]) {
+        for title in titles {
+            let Some(last) = of_title(jobs, title).max_by_key(|job| job.queued_at) else {
+                continue;
+            };
+            let Ok(Some(series)) = self.existing_series_folder(last) else {
+                continue;
+            };
+            let mut job = last.clone();
+            // Downloads from before the IMDb ID was kept have it in the folder name.
+            if job.imdb_id.is_none() {
+                job.imdb_id = series
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(crate::downloaded::folder_imdb_id);
+            }
+            self.fetch_trailer_into(&job, series);
+        }
     }
 
     /// The tracked series in the sites' lists of new episodes, with what to check of them and

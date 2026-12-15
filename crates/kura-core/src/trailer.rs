@@ -1,26 +1,30 @@
 //! A title's trailer next to its episodes, where Jellyfin plays it under Trailers:
 //! `<series folder>/trailers/<Title> - Trailer.<ext>`.
 //!
-//! Look up a real title ID on IMDb first, then use TMDB or MyAnimeList (YouTube).
-//! The trailer starts as soon as a title is queued, into the folder its episodes will go
-//! to; a saved episode tries again if that first try did not get one. A failed attempt
-//! cannot publish a partial video or block another provider.
-
-mod imdb;
+//! The trailer comes from YouTube: TMDB names it by the title's IMDb ID, MyAnimeList by
+//! the anime's exact name. It starts as soon as a title is queued, into the folder its
+//! episodes will go to; a saved episode tries again if that first try did not get one,
+//! and Auto-Sync looks once a run for titles downloaded before trailers came. One trailer
+//! downloads at a time; the queue shows each with its progress. A failed attempt cannot
+//! publish a partial video or block the next source.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
 use kura_domain::{Job, OutputFormat, Settings, SiteId};
-use serde::Deserialize;
-use tokio::process::Command;
+use serde::{Deserialize, Serialize};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    process::Command,
+    sync::Semaphore,
+};
 
-use crate::{Core, safe_name};
+use crate::{Core, Event, auth::now, safe_name};
 
 /// Jikan, MyAnimeList's free API; tests point Kura elsewhere.
 const JIKAN_URL: &str = "https://api.jikan.moe/v4";
@@ -34,16 +38,58 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// After a try found no trailer, the same title is asked again only this much later.
 const RETRY_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// A finished trailer stays in the queue this long, unless finished entries are cleared.
+const SHOWN_FOR: i64 = 60 * 60;
+
+/// Progress goes out live at most this often per trailer.
+const PROGRESS_EVERY: Duration = Duration::from_millis(500);
+
 /// Files that count as a trailer already there.
 const VIDEOS: [&str; 4] = ["mkv", "mp4", "webm", "m4v"];
 
-/// What the trailer search keeps: series folders whose trailer is being fetched, so two
-/// episodes finishing together start one download, and where to ask.
+/// How far a title's trailer is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrailerState {
+    /// Behind another trailer.
+    Waiting,
+    Downloading,
+    Done,
+    /// No source has a trailer for the title.
+    Missing,
+    Failed,
+}
+
+impl TrailerState {
+    fn active(self) -> bool {
+        matches!(self, Self::Waiting | Self::Downloading)
+    }
+}
+
+/// One title's trailer, as the queue shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TrailerTask {
+    pub site: SiteId,
+    pub slug: String,
+    pub title: String,
+    pub state: TrailerState,
+    /// 0 to 1, while downloading.
+    pub progress: f64,
+    /// Why there is none, once it ended without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// When the state last changed, in seconds.
+    pub changed_at: i64,
+}
+
+/// What the trailer search keeps: each series folder's trailer while it is fetched and a
+/// while after, folders whose last try found none, and where to ask.
 pub(crate) struct Trailers {
-    busy: Mutex<HashSet<PathBuf>>,
+    tasks: Mutex<HashMap<PathBuf, TrailerTask>>,
     /// Folders whose last try found no trailer, and when.
     tried: Mutex<HashMap<PathBuf, Instant>>,
-    imdb: Mutex<String>,
+    /// One trailer downloads at a time, so a sync of many old titles stays gentle.
+    slots: Semaphore,
     jikan: Mutex<String>,
     program: Mutex<String>,
 }
@@ -51,9 +97,9 @@ pub(crate) struct Trailers {
 impl Default for Trailers {
     fn default() -> Self {
         Self {
-            busy: Mutex::default(),
+            tasks: Mutex::default(),
             tried: Mutex::default(),
-            imdb: Mutex::new(imdb::BASE.to_owned()),
+            slots: Semaphore::new(1),
             jikan: Mutex::new(JIKAN_URL.to_owned()),
             program: Mutex::new(std::env::var("KURA_YTDLP").unwrap_or_else(|_| YTDLP.to_owned())),
         }
@@ -61,12 +107,49 @@ impl Default for Trailers {
 }
 
 impl Trailers {
-    /// Marks a folder as being worked on; false when it already is.
-    fn claim(&self, series: &Path) -> bool {
-        self.busy
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(series.to_owned())
+    fn tasks(&self) -> MutexGuard<'_, HashMap<PathBuf, TrailerTask>> {
+        self.tasks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Puts a folder's trailer in line; false when it is already on its way.
+    fn claim(&self, series: &Path, job: &Job) -> bool {
+        let mut tasks = self.tasks();
+        if tasks.get(series).is_some_and(|task| task.state.active()) {
+            return false;
+        }
+        tasks.insert(
+            series.to_owned(),
+            TrailerTask {
+                site: job.episode.site,
+                slug: job.episode.slug.clone(),
+                title: job.series_title.clone(),
+                state: TrailerState::Waiting,
+                progress: 0.0,
+                error: None,
+                changed_at: now(),
+            },
+        );
+        true
+    }
+
+    fn set(&self, series: &Path, state: TrailerState, error: Option<String>) {
+        if let Some(task) = self.tasks().get_mut(series) {
+            task.state = state;
+            task.error = error;
+            task.progress = if state == TrailerState::Done {
+                1.0
+            } else {
+                0.0
+            };
+            task.changed_at = now();
+        }
+    }
+
+    fn progress(&self, series: &Path, fraction: f64) -> Option<(SiteId, String)> {
+        let mut tasks = self.tasks();
+        let task = tasks.get_mut(series)?;
+        task.progress = fraction.clamp(0.0, 1.0);
+        Some((task.site, task.slug.clone()))
     }
 
     fn tried_lately(&self, series: &Path) -> bool {
@@ -81,13 +164,6 @@ impl Trailers {
         let mut tried = self.tried.lock().unwrap_or_else(PoisonError::into_inner);
         tried.retain(|_, at| at.elapsed() < RETRY_AFTER);
         tried.insert(series.to_owned(), Instant::now());
-    }
-
-    fn release(&self, series: &Path) {
-        self.busy
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(series);
     }
 
     fn jikan(&self) -> String {
@@ -106,6 +182,22 @@ impl Trailers {
 }
 
 impl Core {
+    /// The trailers on their way, and those that ended within the last hour.
+    pub fn trailer_tasks(&self) -> Vec<TrailerTask> {
+        let mut tasks = self.trailers.tasks();
+        let since = now() - SHOWN_FOR;
+        tasks.retain(|_, task| task.state.active() || task.changed_at >= since);
+        let mut shown: Vec<TrailerTask> = tasks.values().cloned().collect();
+        shown.sort_by_key(|task| task.title.to_lowercase());
+        shown
+    }
+
+    /// Takes the finished trailers off the queue, with the finished episodes.
+    pub(crate) fn clear_finished_trailers(&self) {
+        self.trailers.tasks().retain(|_, task| task.state.active());
+        self.trailers_changed();
+    }
+
     /// After an episode was saved at `episode`: fetches the title's trailer, unless it came
     /// already when the title was queued. A safety net for that first try.
     pub(crate) fn fetch_trailer(self: &Arc<Self>, job: &Job, episode: &Path) {
@@ -125,116 +217,159 @@ impl Core {
         if !settings.trailers
             || has_trailer(&series.join("trailers"))
             || self.trailers.tried_lately(&series)
-            || !self.trailers.claim(&series)
+            || !self.trailers.claim(&series, job)
         {
             return;
         }
+        self.trailers_changed();
         let core = self.clone();
         let job = job.clone();
         tokio::spawn(async move {
-            match core.download_trailer(&job, &series, &settings).await {
-                Ok(path) => tracing::info!(
-                    "saved the trailer of {} at {}",
-                    job.series_title,
-                    path.display()
-                ),
-                Err(reason) => {
-                    tracing::info!("no trailer for {}: {reason}", job.series_title);
-                    core.trailers.note_tried(&series);
+            let Ok(_slot) = core.trailers.slots.acquire().await else {
+                return;
+            };
+            core.trailers.set(&series, TrailerState::Downloading, None);
+            core.trailers_changed();
+            let (state, error) = match core.download_trailer(&job, &series, &settings).await {
+                Ok(path) => {
+                    tracing::info!(
+                        "saved the trailer of {} at {}",
+                        job.series_title,
+                        path.display()
+                    );
+                    (TrailerState::Done, None)
                 }
+                Err(Fault::Missing) => {
+                    tracing::info!("no trailer for {}", job.series_title);
+                    (TrailerState::Missing, None)
+                }
+                Err(Fault::Failed(reason)) => {
+                    tracing::info!("no trailer for {}: {reason}", job.series_title);
+                    (TrailerState::Failed, Some(reason))
+                }
+            };
+            if state != TrailerState::Done {
+                core.trailers.note_tried(&series);
             }
-            core.trailers.release(&series);
+            core.trailers.set(&series, state, error);
+            core.trailers_changed();
         });
     }
 
-    /// Also used by the admin connection test, without writing a file.
-    pub async fn imdb_trailer(&self, id: &str) -> crate::Result<Option<String>> {
-        let base = self
-            .trailers
-            .imdb
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        imdb::lookup(&base, id).await
-    }
-
+    /// Tries each source's trailer in turn, until one is saved.
     async fn download_trailer(
-        &self,
+        self: &Arc<Self>,
         job: &Job,
         series: &Path,
         settings: &Settings,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<PathBuf, Fault> {
         let program = self.trailers.program();
         if !runs(&program).await {
-            return Err(format!("{program} is not installed"));
+            return Err(Fault::Failed(format!("{program} is not installed")));
         }
         let folder = series.join("trailers");
         let name = safe_name(&job.series_title).unwrap_or_else(|| job.episode.slug.clone());
-        let id = job.imdb_id.as_deref().filter(|id| imdb::valid_title(id));
-        if settings.imdb_trailers
-            && let Some(id) = id
-        {
-            match self.imdb_trailer(id).await {
-                Ok(Some(url)) => {
-                    match save_video(&program, &url, &folder, &name, settings.output_format).await {
-                        Ok(path) => return Ok(path),
-                        Err(err) => tracing::info!("IMDb trailer download for {id} failed: {err}"),
-                    }
-                }
-                Ok(None) => tracing::info!("IMDb lists no trailer for {id}"),
-                Err(err) => tracing::info!("IMDb lookup for {id} failed: {err}"),
-            }
-        }
-        let video = self
-            .youtube_trailer(job, id, settings.seerr.tmdb_key.trim())
+        let mut last = Fault::Missing;
+        let mut tried = Vec::new();
+        for video in self
+            .youtube_trailers(job, settings.seerr.tmdb_key.trim())
             .await
-            .ok_or("no trailer available from the enabled sources")?;
-        let url = format!("https://www.youtube.com/watch?v={video}");
-        save_video(&program, &url, &folder, &name, settings.output_format).await
+        {
+            if tried.contains(&video) {
+                continue;
+            }
+            let url = format!("https://www.youtube.com/watch?v={video}");
+            let progress = |fraction| self.trailer_progress(series, fraction);
+            match save_video(
+                &program,
+                &url,
+                &folder,
+                &name,
+                settings.output_format,
+                progress,
+            )
+            .await
+            {
+                Ok(path) => return Ok(path),
+                Err(err) => {
+                    tracing::info!("trailer {url} could not be saved: {err}");
+                    last = Fault::Failed(err);
+                }
+            }
+            tried.push(video);
+        }
+        Err(last)
     }
 
-    async fn youtube_trailer(
-        &self,
-        job: &Job,
-        imdb: Option<&str>,
-        tmdb_key: &str,
-    ) -> Option<String> {
+    /// The queue shows trailers with the episodes; a new state makes it read them again.
+    fn trailers_changed(&self) {
+        // Nobody listening is fine.
+        let _ = self.events.send(Event::TrailersChanged);
+    }
+
+    /// Notes how far a trailer is, and tells the front ends now and then.
+    fn trailer_progress(&self, series: &Path, fraction: f64) {
+        if let Some((site, slug)) = self.trailers.progress(series, fraction) {
+            // Nobody listening is fine.
+            let _ = self.events.send(Event::TrailerProgress {
+                site,
+                slug,
+                fraction,
+            });
+        }
+    }
+
+    /// The YouTube videos to try, best first: TMDB's by the IMDb ID, then MyAnimeList's
+    /// for an anime of exactly this name.
+    async fn youtube_trailers(&self, job: &Job, tmdb_key: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let imdb = job
+            .imdb_id
+            .as_deref()
+            .filter(|id| *id != "none" && kura_domain::is_imdb_id(id));
         if !tmdb_key.is_empty()
             && let Some(imdb) = imdb
         {
             match self.tmdb().trailers_by_imdb(tmdb_key, imdb).await {
-                Ok(videos) => {
-                    if let Some(video) = pick_tmdb(&videos) {
-                        return Some(video);
-                    }
-                }
+                Ok(videos) => found.extend(pick_tmdb(&videos)),
                 Err(err) => tracing::info!("TMDB has no trailer for {imdb}: {err}"),
             }
         }
         // MyAnimeList lists anime only.
         if job.episode.site == SiteId::AniWorld {
-            return jikan_trailer(&self.trailers.jikan(), &job.series_title).await;
+            found.extend(jikan_trailer(&self.trailers.jikan(), &job.series_title).await);
         }
-        None
+        found
     }
 
-    /// Use local providers and an executable fixture in tests.
+    /// Use a local provider and an executable fixture in tests.
     #[cfg(test)]
-    pub(crate) fn set_trailer_sources(&self, imdb: &str, jikan: &str, program: &str) {
-        *self.trailers.imdb.lock().unwrap() = imdb.to_owned();
+    pub(crate) fn set_trailer_sources(&self, jikan: &str, program: &str) {
         *self.trailers.jikan.lock().unwrap() = jikan.to_owned();
         *self.trailers.program.lock().unwrap() = program.to_owned();
     }
 }
 
-/// Use a separate staging directory for each attempt. A failed IMDb download must
-/// never be resumed with YouTube bytes, or be mistaken for a finished trailer.
+/// Why a title got no trailer.
+enum Fault {
+    /// No source lists one.
+    Missing,
+    /// One was found but could not be saved; the text says why.
+    Failed(String),
+}
+
+/// What yt-dlp prints for each step of a download, on a line of its own.
+const PROGRESS_LINE: &str = "kura-progress";
+
+/// Use a separate staging directory for each attempt. A failed download must never be
+/// resumed with another video's bytes, or be mistaken for a finished trailer.
 async fn save_video(
     program: &str,
     url: &str,
     folder: &Path,
     name: &str,
     format: OutputFormat,
+    progress: impl Fn(f64),
 ) -> Result<PathBuf, String> {
     tokio::fs::create_dir_all(folder)
         .await
@@ -243,11 +378,19 @@ async fn save_video(
         .prefix(".kura-")
         .tempdir_in(folder)
         .map_err(|err| format!("could not stage trailer: {err}"))?;
-    let download = Command::new(program)
+    let mut child = Command::new(program)
         .args([
             "--no-playlist",
-            "--no-progress",
             "--quiet",
+            // Progress, one line each, on standard output even when quiet.
+            "--progress",
+            "--newline",
+            "--progress-template",
+        ])
+        .arg(format!(
+            "download:{PROGRESS_LINE} %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s"
+        ))
+        .args([
             // The best picture up to 1080p with its sound, in one file.
             "--format",
             "bv*[height<=1080]+ba/b[height<=1080]/b",
@@ -261,16 +404,39 @@ async fn save_video(
         .args(["--output", "video.%(ext)s"])
         .arg(url)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .output();
-    let output = tokio::time::timeout(DOWNLOAD_TIMEOUT, download)
+        .spawn()
+        .map_err(|err| format!("{program} did not start: {err}"))?;
+    let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(format!("{program} gave no output"));
+    };
+    let said = tokio::spawn(async move {
+        let mut said = String::new();
+        let _ = stderr.read_to_string(&mut said).await;
+        said
+    });
+    let run = async {
+        let mut lines = BufReader::new(stdout).lines();
+        let mut parts = Parts::default();
+        let mut told = Instant::now() - PROGRESS_EVERY;
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(fraction) = parts.next(&line)
+                && told.elapsed() >= PROGRESS_EVERY
+            {
+                progress(fraction);
+                told = Instant::now();
+            }
+        }
+        child.wait().await
+    };
+    let status = tokio::time::timeout(DOWNLOAD_TIMEOUT, run)
         .await
         .map_err(|_| "the download took too long".to_owned())?
-        .map_err(|err| format!("{program} did not start: {err}"))?;
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
+        .map_err(|err| format!("{program} did not finish: {err}"))?;
+    if !status.success() {
+        let said = said.await.unwrap_or_default();
         let last = said
             .lines()
             .rev()
@@ -294,6 +460,39 @@ async fn save_video(
         .await
         .map_err(|err| format!("could not save trailer: {err}"))?;
     Ok(target)
+}
+
+/// Overall progress from yt-dlp's lines. The picture and the sound come one after the
+/// other, each from 0 again; the picture is most of it.
+#[derive(Default)]
+struct Parts {
+    /// Parts done before the current one.
+    done: u32,
+    last: f64,
+}
+
+impl Parts {
+    /// The share of the picture in the whole download.
+    const PICTURE: f64 = 0.9;
+
+    fn next(&mut self, line: &str) -> Option<f64> {
+        let mut fields = line.strip_prefix(PROGRESS_LINE)?.split_whitespace();
+        let bytes: f64 = fields.next()?.parse().ok()?;
+        let total = fields
+            .filter_map(|field| field.parse::<f64>().ok())
+            .find(|total| *total > 0.0)?;
+        let fraction = (bytes / total).clamp(0.0, 1.0);
+        // A new part starts from nothing.
+        if fraction + 0.3 < self.last {
+            self.done += 1;
+        }
+        self.last = fraction;
+        Some(if self.done == 0 {
+            fraction * Self::PICTURE
+        } else {
+            Self::PICTURE + fraction * (1.0 - Self::PICTURE)
+        })
+    }
 }
 
 /// Whether a folder holds a video already.
@@ -488,6 +687,17 @@ mod unit {
             pick_tmdb(&[video("bad id; rm", "Trailer", "de", true)]),
             None
         );
+    }
+
+    #[test]
+    fn progress_runs_through_picture_then_sound() {
+        let mut parts = Parts::default();
+        assert_eq!(parts.next("[download] Destination: video.f137.mp4"), None);
+        assert_eq!(parts.next("kura-progress 50 NA 100"), Some(0.45));
+        assert_eq!(parts.next("kura-progress 100 100 NA"), Some(0.9));
+        assert_eq!(parts.next("kura-progress 10 NA NA"), None);
+        let sound = parts.next("kura-progress 5 10 NA").unwrap();
+        assert!((sound - 0.95).abs() < 1e-9, "{sound}");
     }
 
     #[test]

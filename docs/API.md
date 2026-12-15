@@ -41,6 +41,7 @@ Sites are `aniworld` or `serienstream`; languages are `german_dub`, `german_sub`
 | `GET /series/{site}/{slug}/seasons/{n}` | user | Episodes of a season with the `languages` each is offered in |
 | `GET /series/{site}/{slug}/downloaded?title=…&imdb=…` | user | `[season, episode]` pairs already in a library |
 | `GET /queue` | user | All downloads, including cleared history |
+| `GET /queue/trailers` | user | The trailers on their way and those that ended in the last hour: `[{ site, slug, title, state, progress, error?, changed_at }]`; `state` is `waiting`, `downloading`, `done`, `missing` (no source has one) or `failed` |
 | `GET /queue/view` | user | `{ paused, jobs }` with visible jobs only. Same job format and role-based path handling as `GET /queue` |
 | `PUT /queue/pause` | admin | `{ "paused": true }` to pause or `false` to resume. Returns `204` even if already in that state |
 | `POST /queue/batch` | admin | `{ "action": "retry_failed", "ids": [12, 14] }` returns `{ "changed": 2 }` |
@@ -48,17 +49,16 @@ Sites are `aniworld` or `serienstream`; languages are `german_dub`, `german_sub`
 | `POST /queue/clear` | admin | Hide every done, failed and cancelled job. Returns `{ cleared }` |
 | `POST /queue` | admin | Queue: `{ site, slug, all \| seasons \| episodes, language?, hoster?, library?, imdb_id? }`; answers `{ queued }` |
 | `GET /requests` · `POST /requests` | user | Own requests; a user asks with the same body as `POST /queue` |
-| `GET /events` | user | Server-sent events: `queue_changed`, `requests_changed`, `progress` |
+| `GET /events` | user | Server-sent events: `queue_changed`, `requests_changed`, `progress`, `trailers_changed`, `trailer_progress` (`{ site, slug, fraction }`) |
 | `GET /theme/songs` · `GET /theme/songs/{id}` | user | The background songs, and one song's MP3 |
 | `POST /admin/theme/songs?name=…` · `DELETE /admin/theme/songs/{id}` | admin | Add a song (the MP3 as the body), remove one |
 | `PUT /admin/aniworld/token` · `DELETE /admin/aniworld/token` | admin | Save the AniWorld login, `{ token }` with the value of the account's `remember_token` cookie, once AniWorld takes it (`400` with why otherwise); or remove it. The settings show only `aniworld: { token_set }`; `PUT /settings` leaves the login alone |
 | `POST /requests/{id}/accept` · `POST /requests/{id}/reject` · `POST /requests/{id}/cancel` | admin; cancel: the user who asked | Decide on an open request; a request from Pelagica whose title is on no site (`matched: false`) can only be accepted once a series is assigned |
 | `POST /requests/{id}/match` | admin | `{ site, slug }`: the series an open request is for, e.g. one from Pelagica that Kura did not find (`matched: false`) |
 | `PUT /requests/{id}/picked` | admin | `{ all, seasons, episodes }`: what an open request asks for, before it is accepted |
-| `POST /admin/imdb/test` | admin | Accepts `{ "imdb_id": "tt0388629" }` and returns `{ "trailer_url": "https://www.imdb.com/video/vi…/" }` or `{ "trailer_url": null }`. Invalid IDs return 400 and upstream failures return 502. No download or fallback. |
 | `POST /admin/tmdb/test` | admin | `{ tmdb_key }`: whether TMDB takes the key; empty checks the saved one. The settings show only `seerr: { enabled, tmdb_key: "", tmdb_key_set }` |
 
-In `/settings`, `trailers` controls automatic downloads and `imdb_trailers` selects IMDb as the first source. Both default to true. The lookup test works independently of these settings.
+In `/settings`, `trailers` (default true) switches trailer downloads on or off.
 
 Requests carry `tmdb_id` (a request from Pelagica) and `matched`.
 

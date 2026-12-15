@@ -53,9 +53,11 @@ The folders above the file are fixed; see [[Folder Structure|Folder-Structure]].
 
 ### Trailers
 
-Turn **Download the trailer of each title** on or off under *Settings → Downloads*. It is on by default. After saving an episode, Kura checks the series’ own `trailers` folder. If it already contains a video, Kura leaves it alone. Otherwise Kura downloads a trailer in the background. The output follows the selected MKV or MP4 format, for example `One Piece [imdbid-tt0388629]/trailers/One Piece - Trailer.mkv`. A failed trailer never stops the episode queue.
+Turn **Download the trailer of each title** on or off under *Settings → Downloads*. It is on by default. As soon as a title is queued, Kura fetches its trailer into a `trailers` folder next to its seasons (`One Piece [imdbid-tt0388629]/trailers/One Piece - Trailer.mkv`, in the selected MKV or MP4 format), where Jellyfin shows it under Trailers. The queue shows it in the title's entry, as *Trailer* with its progress. A folder that already has a video is left alone, and a failed trailer never holds up the episodes.
 
-The Docker image includes [yt-dlp](https://github.com/yt-dlp/yt-dlp), FFmpeg and Deno. When running from source, install yt-dlp and FFmpeg, plus Deno for the YouTube fallback. Set `KURA_YTDLP` if yt-dlp is outside the search path.
+With a TMDB key (under *Connections → Seerr*), the trailer comes from TMDB by the title's IMDb ID, German before English before Japanese; anime also get theirs from MyAnimeList (Jikan), only when the name matches exactly. If one breaks off, the next is tried. A title no source has a trailer for is asked again at most every six hours. Titles downloaded before trailers came get theirs from Auto-Sync: each run fetches the missing trailers of the tracked series, one after another.
+
+Trailers are downloaded from YouTube with [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the Docker image brings along with FFmpeg and Deno, the JavaScript runtime it needs. Running from source, install them yourself, or point `KURA_YTDLP` at yt-dlp.
 
 ### Downloads at the same time
 
@@ -110,14 +112,6 @@ AniWorld can show a browser check (Cloudflare Turnstile) in place of the link to
 3. Copy the **Value** of the cookie `remember_token`, paste it into **remember_token** and click **Save login**.
 
 Kura asks AniWorld whether it takes the token before saving it; a pasted `remember_token=…; Path=/` or quotes around it are cleaned up. The token is saved apart from the other settings: it is never shown again, also not in the exported configuration, and the general *Save* leaves it alone. **Remove login** takes it out. It stays valid until you log out of aniworld.to everywhere or change your password; then copy it again.
-
-## Settings → Connections → IMDb
-
-**Look for trailers on IMDb first** is on by default. Kura uses the source’s title ID or the one you enter when prompted. No IMDb API key is needed. With an ID, Kura checks the matching IMDb title page and passes its trailer to yt-dlp. If the lookup or transfer fails, Kura checks TMDB using the key under *Connections → Seerr*. For anime, an exact name match on MyAnimeList (Jikan) is the last option when TMDB has no match. Skipping the IMDb ID skips both ID lookups.
-
-**Find trailer** checks a title ID such as `tt0388629` directly on IMDb. It shows a link, reports that the title has no trailer, or explains why the lookup failed. It does not save settings, call the fallback providers or download a video. An HTTP 202 response without title data means Kura could not read the page. The automatic task logs the problem and continues with the other sources.
-
-Changing the setting affects future episode completions. It does not scan existing libraries or replace existing trailers.
 
 ## Settings → Account
 

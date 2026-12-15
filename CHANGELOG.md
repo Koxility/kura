@@ -6,16 +6,19 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ### Added
 
-- **Trailers from IMDb**, by the title's IMDb ID, before TMDB and MyAnimeList; *Settings → Connections → IMDb* switches it and tests a title. IMDb often answers servers with a bot check (HTTP 202) instead of the page; Kura then goes on to TMDB and MyAnimeList.
+- **Trailers in the queue.** A title's trailer shows in its queue entry as a row of its own, *Trailer* in place of an episode, with its progress; the title's summary says how far it is. Finished trailers go with *Clear Finished*, or by themselves after an hour.
+- **Trailers for titles from before.** Each Auto-Sync run fetches the trailer of every tracked series whose folder has none yet. A title no source has a trailer for is asked again at most every six hours.
 
 ### Changed
 
-- **The trailer starts when a title is queued**, into the folder its episodes will go to, instead of after its first episode is downloaded. A finished episode tries again if that first try got none, and a title without a trailer is asked again at most every six hours.
+- **The trailer starts when a title is queued**, into the folder its episodes will go to, instead of after its first episode is downloaded. A finished episode tries again if that first try got none. One trailer downloads at a time.
+- **Trailers come from TMDB by the IMDb ID** (with a TMDB key under *Connections → Seerr*), then from MyAnimeList for anime of the exact name. If a trailer breaks off, the next one is tried.
+- **Auto-Sync lists its titles like the queue:** one row per title, all closed; a click anywhere on the row opens it.
 - The login page keeps the kanji flying in, without the zoom towards you after logging in, and its fields no longer light up under the pointer.
 
-### Fixed
+### Removed
 
-- IMDb trailers were taken for clips: IMDb names the type `amzn1.imdb.video.contenttype.trailer`, which is now read as a trailer.
+- The IMDb trailer source and *Settings → Connections → IMDb*, with `POST /admin/imdb/test` and the `imdb_trailers` setting. IMDb answers servers with a bot check (HTTP 202, later 403) instead of its pages, so it never delivered a trailer.
 
 ## [1.9.1] - 2026-12-15
 

@@ -10,6 +10,8 @@ import {
   jobsQuery,
   languageLabel,
   statusQuery,
+  type TrailerTask,
+  trailersQuery,
 } from "../api";
 import ui from "../ui.module.css";
 import { AsciiBar, Decode } from "../fx/Decode";
@@ -20,6 +22,8 @@ interface Group {
   key: string;
   title: string;
   jobs: Job[];
+  /** The title's trailer, while it is fetched and for a while after. */
+  trailer?: TrailerTask;
   state: GroupState;
 }
 
@@ -54,6 +58,21 @@ const stateStyles: Partial<Record<JobState, string>> = {
   done: ui.ok,
 };
 
+const trailerNames: Record<TrailerTask["state"], string> = {
+  waiting: "Waiting",
+  downloading: "Downloading",
+  done: "Done",
+  missing: "None found",
+  failed: "Failed",
+};
+const trailerStyles: Partial<Record<TrailerTask["state"], string>> = {
+  waiting: ui.warn,
+  failed: ui.bad,
+  done: ui.ok,
+};
+const trailerActive = (trailer?: TrailerTask) =>
+  trailer?.state === "waiting" || trailer?.state === "downloading";
+
 const code = (job: Job) => episodeCode(job.episode.season, job.episode.number);
 /** Running episodes named in a title's summary; more are counted, so the line stays short. */
 const NAMED = 3;
@@ -61,29 +80,39 @@ const isActive = (job: Job) => job.state === "queued" || job.state === "running"
 /** Running, but nothing written yet: looking up the stream, or waiting before a new try. */
 const starting = (job: Job) => job.progress === 0 && !job.bytes;
 
-function groupState(jobs: Job[]): GroupState {
-  if (jobs.some(isActive)) return "active";
+function groupState(jobs: Job[], trailer?: TrailerTask): GroupState {
+  if (jobs.some(isActive) || trailerActive(trailer)) return "active";
   if (jobs.some((job) => job.state === "failed")) return "failed";
   if (jobs.every((job) => job.state === "cancelled")) return "cancelled";
   return "done";
 }
 
-function group(jobs: Job[]): Group[] {
+function group(jobs: Job[], trailers: TrailerTask[]): Group[] {
   const groups = new Map<string, Job[]>();
   for (const job of jobs) {
     const key = `${job.episode.site}/${job.episode.slug}`;
     groups.set(key, [...(groups.get(key) ?? []), job]);
   }
-  return [...groups].map(([key, jobs]) => {
+  const byKey = new Map(trailers.map((trailer) => [`${trailer.site}/${trailer.slug}`, trailer]));
+  const shown = [...groups].map(([key, jobs]) => {
     jobs.sort((a, b) => a.episode.season - b.episode.season || a.episode.number - b.episode.number);
-    return { key, title: jobs[0].series_title, jobs, state: groupState(jobs) };
+    const trailer = byKey.get(key);
+    return { key, title: jobs[0].series_title, jobs, trailer, state: groupState(jobs, trailer) };
   });
+  // A trailer Auto-Sync fetches for an older title whose episodes were cleared from here.
+  for (const [key, trailer] of byKey) {
+    if (!groups.has(key) && trailerActive(trailer)) {
+      shown.push({ key, title: trailer.title, jobs: [], trailer, state: "active" });
+    }
+  }
+  return shown;
 }
 
 /** Everyone sees the queue; only admins change it. */
 export function Queue({ admin }: { admin: boolean }) {
   const client = useQueryClient();
   const jobs = useQuery(jobsQuery);
+  const trailers = useQuery(trailersQuery).data ?? [];
   const defaults = useQuery(statusQuery).data?.defaults;
   const [filter, setFilter] = useState<"all" | GroupState>("all");
   const [sort, setSort] = useState<Sort>("queue");
@@ -98,20 +127,29 @@ export function Queue({ admin }: { admin: boolean }) {
   // Cleared entries stay known to the server but are gone from this page.
   const visible = (jobs.data ?? []).filter((job) => !job.hidden);
   const wanted = term.trim().toLowerCase();
-  const first = (group: Group) => Math.min(...group.jobs.map((job) => job.queued_at));
-  const last = (group: Group) => Math.max(...group.jobs.map((job) => job.queued_at));
-  const firstId = (group: Group) => Math.min(...group.jobs.map((job) => job.id));
-  const shown = group(visible)
+  // A title with only its trailer sorts by when that changed.
+  const times = (group: Group) =>
+    group.jobs.length > 0 ? group.jobs.map((job) => job.queued_at) : [group.trailer?.changed_at ?? 0];
+  const first = (group: Group) => Math.min(...times(group));
+  const last = (group: Group) => Math.max(...times(group));
+  const firstId = (group: Group) =>
+    group.jobs.length > 0 ? Math.min(...group.jobs.map((job) => job.id)) : Number.MAX_SAFE_INTEGER;
+  const shown = group(visible, trailers)
     .filter((group) => filter === "all" || group.state === filter)
     .filter((group) => group.title.toLowerCase().includes(wanted))
     .sort((a, b) => {
       if (sort === "newest") return last(b) - last(a);
       if (sort === "oldest") return first(a) - first(b);
       // Titles with a running download come first, then the order they were queued in.
-      const running = (group: Group) => Number(group.jobs.some((job) => job.state === "running"));
+      const running = (group: Group) =>
+        Number(
+          group.jobs.some((job) => job.state === "running") ||
+            group.trailer?.state === "downloading",
+        );
       return running(b) - running(a) || firstId(a) - firstId(b);
     });
-  const finished = visible.some((job) => !isActive(job));
+  const finished =
+    visible.some((job) => !isActive(job)) || trailers.some((trailer) => !trailerActive(trailer));
   const toggle = (key: string) =>
     setOpen(open.includes(key) ? open.filter((other) => other !== key) : [...open, key]);
 
@@ -171,7 +209,7 @@ export function Queue({ admin }: { admin: boolean }) {
       )}
       {jobs.isSuccess && shown.length === 0 && (
         <p className={ui.notice}>
-          {visible.length === 0
+          {visible.length === 0 && trailers.length === 0
             ? "The queue is empty. Add something from a title's page."
             : "Nothing matches."}
         </p>
@@ -211,15 +249,19 @@ function GroupRow({
   defaults?: Defaults | null;
   act: (paths: string[]) => void;
 }) {
-  const { jobs } = group;
+  const { jobs, trailer } = group;
   const done = jobs.filter((job) => job.state === "done").length;
   const running = jobs.filter((job) => job.state === "running");
   const waiting = jobs.filter((job) => job.state === "queued").length;
   const failed = jobs.filter((job) => job.state === "failed");
   const active = jobs.filter(isActive);
   const retryable = jobs.filter((job) => job.state === "failed" || job.state === "cancelled");
-  // Finished episodes count whole, running ones by how far they are.
-  const progress = (done + running.reduce((sum, job) => sum + job.progress, 0)) / jobs.length;
+  // Finished episodes count whole, running ones by how far they are; a title with only its
+  // trailer shows how far that is.
+  const progress =
+    jobs.length > 0
+      ? (done + running.reduce((sum, job) => sum + job.progress, 0)) / jobs.length
+      : (trailer?.progress ?? 0);
   const speed = running.reduce((sum, job) => sum + Math.max(0, job.speed ?? 0), 0);
 
   const named = running.slice(0, NAMED).map(code).join(", ");
@@ -233,6 +275,7 @@ function GroupRow({
       `Downloading ${named}${more}${speed > 0 ? ` · ${formatBytes(speed)}/s` : ""}`,
     waiting > 0 && `${waiting} waiting`,
     failed.length > 0 && `${failed.length} failed`,
+    trailer && trailerSummary(trailer),
   ].filter(Boolean);
 
   return (
@@ -260,10 +303,17 @@ function GroupRow({
             {group.title}
           </button>
           <p className={styles.summary} title={status.join(" · ")}>
-            <span className={done === jobs.length ? ui.ok : undefined}>
-              {done} of {jobs.length} {jobs.length === 1 ? "episode" : "episodes"} downloaded
-            </span>
-            {status.length > 0 && <span className={ui.muted}> · {status.join(" · ")}</span>}
+            {jobs.length > 0 && (
+              <span className={done === jobs.length ? ui.ok : undefined}>
+                {done} of {jobs.length} {jobs.length === 1 ? "episode" : "episodes"} downloaded
+              </span>
+            )}
+            {status.length > 0 && (
+              <span className={ui.muted}>
+                {jobs.length > 0 && " · "}
+                {status.join(" · ")}
+              </span>
+            )}
           </p>
         </div>
         {admin && active.length > 0 && (
@@ -303,6 +353,7 @@ function GroupRow({
 
       {open && (
         <ul className={styles.episodes}>
+          {trailer && <TrailerRow trailer={trailer} />}
           {jobs.map((job) => (
             <li key={job.id} className={ui.row}>
               <span className={`${ui.mono} ${ui.muted}`}>{code(job)}</span>
@@ -353,6 +404,46 @@ function GroupRow({
           ))}
         </ul>
       )}
+    </li>
+  );
+}
+
+function trailerSummary(trailer: TrailerTask): string {
+  switch (trailer.state) {
+    case "waiting":
+      return "Trailer waiting";
+    case "downloading":
+      return trailer.progress > 0
+        ? `Trailer ${Math.round(trailer.progress * 100)}%`
+        : "Looking for the trailer";
+    case "done":
+      return "Trailer saved";
+    case "missing":
+      return "No trailer found";
+    case "failed":
+      return "Trailer failed";
+  }
+}
+
+/** The title's trailer, in the place of an episode code. */
+function TrailerRow({ trailer }: { trailer: TrailerTask }) {
+  const looking = trailer.state === "downloading" && trailer.progress === 0;
+  return (
+    <li className={ui.row}>
+      <span className={`${ui.mono} ${ui.muted} ${styles.trailer}`}>Trailer</span>
+      <div className={`${ui.grow} ${styles.message}`}>
+        {trailer.state === "failed" && trailer.error && <p className={ui.error}>{trailer.error}</p>}
+        {trailer.state === "missing" && (
+          <p className={`${ui.muted} ${ui.small}`}>TMDB and MyAnimeList have none for this title.</p>
+        )}
+      </div>
+      {trailer.state === "downloading" && !looking && <AsciiBar value={trailer.progress} />}
+      {trailer.state === "downloading" && (
+        <span className={`${ui.mono} ${ui.muted} ${styles.stats}`}>
+          {looking ? "Looking…" : `${Math.round(trailer.progress * 100)}%`}
+        </span>
+      )}
+      <span className={trailerStyles[trailer.state] ?? ui.muted}>{trailerNames[trailer.state]}</span>
     </li>
   );
 }
