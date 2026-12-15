@@ -40,29 +40,107 @@
   font-size: var(--size-s);
 }
 
-.episodes > li {
+/* An episode or the trailer: code, language, bar, numbers, state and button each in a
+   column of its own, so they line up from row to row; a note on why it failed or starts
+   over goes small under it, on one line. */
+.line {
+  display: grid;
+  grid-template-columns: 8ch 9rem minmax(0, 1fr) 23ch 24ch 7.5rem 4.5rem;
+  grid-template-areas:
+    "code language . bar stats state action"
+    ". note note note note note .";
+  align-items: center;
+  column-gap: 16px;
+  min-height: 52px;
   padding: 8px 0;
+  border-bottom: 1px solid var(--line);
 }
 
-/* As wide as an episode code, so the rows line up. */
-.trailer {
-  min-width: 7ch;
+.code {
+  grid-area: code;
 }
 
-.message > p {
-  margin: 0;
+.language {
+  grid-area: language;
 }
 
-/* Phones: code, language, state and button on one line; the error or the speed below. */
+.bar {
+  display: flex;
+  grid-area: bar;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+.stats {
+  grid-area: stats;
+  text-align: right;
+}
+
+.state {
+  grid-area: state;
+  text-align: right;
+}
+
+.action {
+  display: flex;
+  grid-area: action;
+  justify-content: flex-end;
+}
+
+.note {
+  grid-area: note;
+  margin-top: 2px;
+  font-size: var(--size-xs);
+}
+
+.note:empty {
+  display: none;
+}
+
+.code,
+.language,
+.note,
+.stats,
+.state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Narrower screens: no bar. */
+@media (max-width: 1100px) {
+  .line {
+    grid-template-columns: 8ch 8rem minmax(0, 1fr) 20ch 7.5rem 4.5rem;
+    grid-template-areas:
+      "code language . stats state action"
+      ". note note note note .";
+  }
+
+  .bar {
+    display: none;
+  }
+}
+
+/* Phones: code, language, state and button; numbers and note below. */
 @media (max-width: 720px) {
   .episodes {
     padding-left: 0;
   }
 
-  .message:not(:empty),
+  .line {
+    grid-template-columns: 8ch minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "code language state action"
+      "stats stats stats stats"
+      "note note note note";
+  }
+
   .stats {
-    order: 1;
-    flex: 0 0 100%;
+    text-align: left;
+  }
+
+  .stats:empty {
+    display: none;
   }
 }
 
