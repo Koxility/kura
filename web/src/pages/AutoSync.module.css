@@ -5,13 +5,10 @@
   align-items: center;
   justify-content: flex-end;
   gap: 16px;
-
+  margin-top: 24px;
   font-size: var(--size-s);
 }
 
-.bar h1 {
-  margin-right: auto;
-}
 /* A status dot in the colour of a title's state. */
 .dot {
   display: inline-block;

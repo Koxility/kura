@@ -375,39 +375,29 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
     method,
-    signal,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 204) return undefined as T;
-  const data = await response.json().catch(() => {
-    if (response.ok) throw new ApiError("Kura returned an unreadable response.", response.status);
-    return null;
-  });
+  const data = await response.json().catch(() => null);
   if (!response.ok) {
     throw new ApiError(data?.error ?? `The request failed (${response.status}).`, response.status);
   }
   return data as T;
 }
 
-export interface QueueView {
-  paused: boolean;
-  jobs: Job[];
-}
-
 export const jobsQuery = {
   queryKey: ["queue"],
-  queryFn: () => api<QueueView>("/queue/view"),
-  // Fallback when a proxy buffers events. A paused queue can still be draining.
-  refetchInterval: (query: { state: { data?: QueueView } }) => {
-    const view = query.state.data;
-    return view?.jobs.some((job) => job.state === "running" || (!view.paused && job.state === "queued"))
+  queryFn: () => api<Job[]>("/queue"),
+  // Live events keep the queue current; this catches what they miss while something is
+  // downloading or waiting, e.g. behind a proxy that holds events back.
+  refetchInterval: (query: { state: { data?: Job[] } }) =>
+    query.state.data?.some((job) => job.state === "queued" || job.state === "running")
       ? 5_000
-      : 30_000;
-  },
+      : false,
 };
 export const statusQuery = {
   queryKey: ["status"],
@@ -454,6 +444,13 @@ export const sites: Site[] = ["aniworld", "serienstream"];
 export const siteNames: Record<Site, string> = { aniworld: "AniWorld", serienstream: "SerienStream" };
 /** What a site calls its titles, for headings like "Popular Animes". */
 export const siteNouns: Record<Site, string> = { aniworld: "Animes", serienstream: "Series" };
+
+/** A title's own page on its site. */
+export function siteUrl(site: Site, slug: string): string {
+  return site === "aniworld"
+    ? `https://aniworld.to/anime/${encodeURIComponent(slug)}`
+    : `https://serienstream.to/serie/${encodeURIComponent(slug)}`;
+}
 
 export const languageNames: Record<Language, string> = {
   german_dub: "German dub",

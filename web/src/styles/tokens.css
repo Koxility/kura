@@ -1,15 +1,26 @@
+/* Every colour, size and duration in the app comes from here.
+ *
+ * Colour follows 60-30-10: about 60 % is --bg, 30 % --surface, lines and text, and 10 % the
+ * one accent. The accent marks what is chosen or what acts: the primary button, the current
+ * page, a picked option, focus and progress. Nothing else, so it keeps its meaning. Every text
+ * colour reaches WCAG AA (4.5:1) on --bg and --surface. */
 :root {
-  --bg: #09090c;
-  --surface: #121217;
-  --hover: #1d1d25;
-  --line: #26262e;
-  --text: #f6f6f7;
-  --text-2: #acacb3;
-  --text-3: #909097;
-  --accent: #a898ff;
-  --on-accent: #0b0b0c;
+  --bg: #0a0a0a;
+  --surface: #141414;
+  --hover: #1c1c1c;
+  --line: #262626;
+
+  --text: #f5f5f5;
+  --text-2: #a1a1a1;
+  /* 5.3:1 on --bg, 4.9:1 on --surface, 4.6:1 on --hover. */
+  --text-3: #848484;
+
+  /* The accent: 6.1:1 on --bg. Text on it is dark (--on-accent), which also reads at 6.1:1. */
+  --accent: #8b7cff;
+  --on-accent: #0a0a0a;
+  /* Picked things: solid, so no background picture shows through. */
   --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--bg));
-  /* Only inside Kura's signature moments: the ASCII kanji, the search ring, live progress. */
+  /* Only inside the animated moments: the ASCII kanji, light sweeps, live progress. */
   --accent-2: #7fe3ff;
   --glow: color-mix(in srgb, var(--accent) 38%, transparent);
 
@@ -20,7 +31,7 @@
   /* State only: done, careful, failed, and news about Kura itself. */
   --ok: #3ecf8e;
   --warn: #f5a524;
-  --bad: #ff7878;
+  --bad: #f04438;
   --info: #4c8dff;
 
   --font: "Geist Variable", system-ui, sans-serif;
@@ -29,16 +40,17 @@
   --size-xs: 12px;
   --size-s: 13px;
   --size-m: 15px;
-  --size-l: 22px;
+  --size-l: 20px;
   --size-xl: 32px;
 
   --radius: 8px;
-  --radius-cover: 7px;
+  --radius-cover: 6px;
   --fast: 140ms ease-out;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
-  --content: 1280px;
+  --rail: 208px;
+  --content: 1080px;
 }
 
 :root[data-backdrop="halo"] {

@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, type CalendarDay, type CalendarEntry, type Language, statusQuery } from "../api";
-import { Cover } from "./SeriesGrid";
 import { Flag } from "../Flag";
 import ui from "../ui.module.css";
 import { Decode } from "../fx/Decode";
@@ -27,20 +26,19 @@ export function CalendarPage() {
   });
   const days = calendar.data ?? [];
 
-  /** The sticky weekday strip jumps to the corresponding release list. */
+  /** The sections run from today for a week, so each weekday's is its next one. */
   function jump(weekday: number) {
-    document.getElementById(`day-${weekday}`)?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "instant"
-        : "smooth",
-      block: "start",
-    });
+    document
+      .getElementById(`day-${weekday}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   return (
     <>
       <Decode as="h1" text="Calendar" />
-      <p className={ui.subtitle}>AniWorld releases · Estimated times in Berlin</p>
+      <p className={ui.lead}>
+        When new episodes come out on AniWorld. Times are approximate and in German time.
+      </p>
       {status.isSuccess && !enabled && (
         <p className={ui.notice}>AniWorld is switched off, and only AniWorld has a calendar.</p>
       )}
@@ -54,23 +52,21 @@ export function CalendarPage() {
       {days.length > 0 && (
         <>
           <nav className={styles.week} aria-label="Weekday">
-            {days.map((day) => {
-              const index = day.weekday - 1;
-              const name = weekdays[index];
+            {weekdays.map((name, index) => {
+              const day = days.find((day) => day.weekday === index + 1);
               return (
                 <button
                   key={name}
                   type="button"
                   className={styles.weekday}
-                  aria-current={day.today ? "date" : undefined}
-                  aria-label={name + " " + day.date}
+                  aria-current={day?.today ? "date" : undefined}
+                  disabled={!day}
                   onClick={() => jump(index + 1)}
                 >
                   <span className={styles.long}>{name}</span>
                   <span className={styles.short} aria-hidden="true">
                     {name.slice(0, 2)}
                   </span>
-                  <strong>{day.date.split(".")[0]}</strong>
                 </button>
               );
             })}
@@ -105,31 +101,22 @@ export function CalendarPage() {
 function CalendarCard({ card }: { card: Card }) {
   return (
     <Link to={`/series/aniworld/${card.slug}`} className={ui.card}>
-      <Cover
-        item={{ site: "aniworld", slug: card.slug, title: card.title, cover_url: card.cover_url }}
-      />
+      {card.cover_url ? (
+        // The title below names the series, so the image is decoration.
+        <img className={ui.cover} src={card.cover_url} alt="" loading="lazy" referrerPolicy="no-referrer" />
+      ) : (
+        <span className={ui.cover} aria-hidden="true">
+          {card.title.charAt(0)}
+        </span>
+      )}
       <span className={`${ui.cardTitle} ${styles.title}`} title={card.title}>
         {card.title}
       </span>
       <span className={styles.meta}>
         {card.online && (
-          <svg
-            className={styles.out}
-            width="12"
-            height="12"
-            viewBox="0 0 16 16"
-            role="img"
-            aria-label="Out now"
-          >
+          <svg className={styles.out} width="12" height="12" viewBox="0 0 16 16" role="img" aria-label="Out now">
             <title>Out now</title>
-            <path
-              d="M3 8.5 6.5 12 13 4.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
+            <path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         )}
         <span className={styles.code}>{code(card)}</span>

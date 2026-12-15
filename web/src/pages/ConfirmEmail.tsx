@@ -4,6 +4,8 @@ import { useNavigate } from "react-router";
 import { accountQuery, api } from "../api";
 import ui from "../ui.module.css";
 import styles from "./Auth.module.css";
+import { AsciiField } from "../fx/AsciiField";
+import { Decode } from "../fx/Decode";
 
 /** Where the link mailed to a new email address leads. Opening it makes the address the
  *  account's email, where reset links go; it works without being logged in on this device.
@@ -24,7 +26,8 @@ export function ConfirmEmail() {
   return (
     <main className={styles.page}>
       <div className={styles.form}>
-        <h1>Kura</h1>
+        <AsciiField className={styles.art} size={8} />
+        <Decode as="h1" text="Kura" />
         {!token ? (
           <p className={ui.lead}>
             This link is incomplete. Enter the address again under Settings → Account for a new

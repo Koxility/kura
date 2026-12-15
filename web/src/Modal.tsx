@@ -47,6 +47,9 @@ export function Modal({
         >
           ×
         </button>
+        <p className={ui.modalBrand} aria-hidden="true">
+          Kura
+        </p>
         <h2 id="modal-title">{title}</h2>
         {lead && <p className={ui.modalLead}>{lead}</p>}
         {children}

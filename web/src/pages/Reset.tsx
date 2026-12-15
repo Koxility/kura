@@ -4,6 +4,8 @@ import { useNavigate } from "react-router";
 import { api } from "../api";
 import ui from "../ui.module.css";
 import styles from "./Auth.module.css";
+import { AsciiField } from "../fx/AsciiField";
+import { Decode } from "../fx/Decode";
 
 /** The token of a reset link: in the part after `#`, which browsers never send to a server,
  *  so it does not end up in Kura's or a proxy's logs. */
@@ -48,7 +50,8 @@ export function ResetPassword() {
   return (
     <main className={styles.page}>
       <form className={styles.form} onSubmit={onSubmit}>
-        <h1>Kura</h1>
+        <AsciiField className={styles.art} size={8} />
+        <Decode as="h1" text="Kura" />
         {!token ? (
           <p className={ui.lead}>This link is incomplete. Ask for a new one on the login page.</p>
         ) : reset.isSuccess ? (

@@ -64,8 +64,8 @@ export function AutoSyncPage() {
 
   return (
     <>
+      <Decode as="h1" text="Auto-Sync" />
       <div className={styles.bar}>
-        <Decode as="h1" text="Auto-Sync" />
         <span className={ui.muted} role="status">
           {syncNow.isSuccess &&
             (syncNow.data.queued === 0
@@ -90,7 +90,7 @@ export function AutoSyncPage() {
         </button>
       </div>
       {status.data && (
-        <p className={ui.subtitle}>
+        <p className={ui.lead}>
           {status.data.enabled
             ? [
                 "Auto-Sync is on.",
@@ -99,7 +99,7 @@ export function AutoSyncPage() {
               ]
                 .filter(Boolean)
                 .join(" ")
-            : "Automatic checks are off."}{" "}
+            : "Auto-Sync is off. An admin can switch it on in the settings."}{" "}
           <Link to="/settings/auto-sync" className={ui.muted}>
             Settings
           </Link>
@@ -117,15 +117,11 @@ export function AutoSyncPage() {
         </p>
       )}
 
-      {tracked.length > 0 && <h2 className={ui.section}>Tracked titles</h2>}
+      <h2 className={ui.section}>Tracked titles</h2>
       {status.isSuccess && tracked.length === 0 && (
-        <div className={ui.empty}>
-          <h2>No tracked titles yet</h2>
-          <p>Download an episode to start tracking its series for new releases.</p>
-          <Link className={ui.button} to="/">
-            Browse titles
-          </Link>
-        </div>
+        <p className={ui.notice}>
+          Nothing is tracked. A title is tracked once one of its episodes is downloaded.
+        </p>
       )}
       <ul className={styles.cards}>
         {tracked.map((title) => (
@@ -133,71 +129,64 @@ export function AutoSyncPage() {
             key={`${title.site}/${title.slug}`}
             title={title}
             removing={remove.isPending}
-            onRemove={() =>
-              remove.mutate({ site: title.site, slug: title.slug, title: title.title })
-            }
+            onRemove={() => remove.mutate({ site: title.site, slug: title.slug, title: title.title })}
           />
         ))}
       </ul>
 
-      {(tracked.length > 0 || excluded.length > 0) && (
-        <>
-          <h2 className={ui.section}>Exclude titles</h2>
-          <div className={ui.toolbar}>
-            <input
-              className={`${ui.input} ${ui.compact}`}
-              type="search"
-              value={term}
-              onChange={(event) => setTerm(event.target.value)}
-              placeholder="Search tracked titles"
-              aria-label="Search tracked titles to exclude"
-            />
-          </div>
-          {wanted && found.length === 0 && stillExcluded.length === 0 && (
-            <p className={ui.notice}>No tracked title matches.</p>
-          )}
-          {!wanted && excluded.length === 0 && (
-            <p className={ui.notice}>No title is excluded. Search for one to exclude it.</p>
-          )}
-          <ul className={ui.list}>
-            {found.map((title) => (
-              <li key={`${title.site}/${title.slug}`} className={ui.row}>
-                <span className={ui.grow}>
-                  {title.title} <span className={ui.muted}>· {siteNames[title.site]}</span>
-                </span>
-                <button
-                  type="button"
-                  className={ui.button}
-                  disabled={exclude.isPending}
-                  aria-label={`Exclude ${title.title}`}
-                  onClick={() => exclude.mutate({ title, excluded: true })}
-                >
-                  Exclude
-                </button>
-              </li>
-            ))}
-            {stillExcluded
-              .filter((title) => !found.some((other) => same(other, title)))
-              .map((title) => (
-                <li key={`${title.site}/${title.slug}`} className={ui.row}>
-                  <span className={ui.grow}>
-                    {title.title}{" "}
-                    <span className={ui.muted}>· {siteNames[title.site]} · Excluded</span>
-                  </span>
-                  <button
-                    type="button"
-                    className={ui.button}
-                    disabled={exclude.isPending}
-                    aria-label={`Include ${title.title} again`}
-                    onClick={() => exclude.mutate({ title, excluded: false })}
-                  >
-                    Include again
-                  </button>
-                </li>
-              ))}
-          </ul>
-        </>
+      <h2 className={ui.section}>Exclude titles</h2>
+      <div className={ui.toolbar}>
+        <input
+          className={`${ui.input} ${ui.compact}`}
+          type="search"
+          value={term}
+          onChange={(event) => setTerm(event.target.value)}
+          placeholder="Search tracked titles"
+          aria-label="Search tracked titles to exclude"
+        />
+      </div>
+      {wanted && found.length === 0 && stillExcluded.length === 0 && (
+        <p className={ui.notice}>No tracked title matches.</p>
       )}
+      {!wanted && excluded.length === 0 && (
+        <p className={ui.notice}>No title is excluded. Search for one to exclude it.</p>
+      )}
+      <ul className={ui.list}>
+        {found.map((title) => (
+          <li key={`${title.site}/${title.slug}`} className={ui.row}>
+            <span className={ui.grow}>
+              {title.title} <span className={ui.muted}>· {siteNames[title.site]}</span>
+            </span>
+            <button
+              type="button"
+              className={ui.button}
+              disabled={exclude.isPending}
+              aria-label={`Exclude ${title.title}`}
+              onClick={() => exclude.mutate({ title, excluded: true })}
+            >
+              Exclude
+            </button>
+          </li>
+        ))}
+        {stillExcluded
+          .filter((title) => !found.some((other) => same(other, title)))
+          .map((title) => (
+            <li key={`${title.site}/${title.slug}`} className={ui.row}>
+              <span className={ui.grow}>
+                {title.title} <span className={ui.muted}>· {siteNames[title.site]} · Excluded</span>
+              </span>
+              <button
+                type="button"
+                className={ui.button}
+                disabled={exclude.isPending}
+                aria-label={`Include ${title.title} again`}
+                onClick={() => exclude.mutate({ title, excluded: false })}
+              >
+                Include again
+              </button>
+            </li>
+          ))}
+      </ul>
     </>
   );
 }

@@ -4,6 +4,8 @@ import { useNavigate } from "react-router";
 import { api, type Role } from "../api";
 import ui from "../ui.module.css";
 import styles from "./Auth.module.css";
+import { AsciiField } from "../fx/AsciiField";
+import { Decode } from "../fx/Decode";
 
 /** Where an invite link leads. Without a valid invite there is nothing here: nobody signs up
  *  on their own. The token is read from the part after `#` and taken out of the address bar. */
@@ -52,7 +54,8 @@ export function Register() {
     return (
       <main className={styles.page}>
         <div className={styles.form}>
-          <h1>Kura</h1>
+          <AsciiField className={styles.art} size={8} />
+        <Decode as="h1" text="Kura" />
           <p className={ui.lead}>
             {invite.error
               ? invite.error.message.charAt(0).toUpperCase() + invite.error.message.slice(1) + "."
@@ -68,7 +71,8 @@ export function Register() {
   return (
     <main className={styles.page}>
       <form className={styles.form} onSubmit={onSubmit}>
-        <h1>Kura</h1>
+        <AsciiField className={styles.art} size={8} />
+        <Decode as="h1" text="Kura" />
         <p className={ui.lead}>
           You are invited{invite.data.role === "admin" ? " as an admin" : ""}. Choose a name and a
           password for your account.

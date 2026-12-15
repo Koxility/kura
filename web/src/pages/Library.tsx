@@ -1,149 +1,123 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, FileVideo, Folder, FolderOpen, RefreshCw } from "lucide-react";
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router";
 import { api, type Entry, formatBytes, type LibraryRoot } from "../api";
+import { Check } from "../Check";
 import ui from "../ui.module.css";
 import { Decode } from "../fx/Decode";
 import styles from "./Library.module.css";
 
-function address(root: number, path = "") {
-  return "/library?" + new URLSearchParams({ root: String(root), path });
-}
-
+/** The libraries as a folder tree that opens in place. */
 export function LibraryPage() {
   const roots = useQuery({ queryKey: ["library"], queryFn: () => api<LibraryRoot[]>("/library") });
-  const [params] = useSearchParams();
-  const root =
-    roots.data?.find((item) => String(item.id) === params.get("root")) ?? roots.data?.[0];
-  const path = root && String(root.id) === params.get("root") ? (params.get("path") ?? "") : "";
+
   return (
     <>
       <Decode as="h1" text="Library" />
-      {roots.isPending && <p role="status">Loading libraries…</p>}
-      {roots.error && (
+      {roots.isError && (
         <p className={ui.error} role="alert">
           {roots.error.message}
         </p>
       )}
-      {roots.data?.length === 0 && (
-        <Link className={ui.button} to="/settings/library">
-          Set up a library
-        </Link>
+      {roots.isSuccess && roots.data.length === 0 && (
+        <p className={ui.notice}>No library is set up yet.</p>
       )}
-      {root && (
-        <>
-          {roots.data && roots.data.length > 1 && (
-            <nav aria-label="Libraries" className={styles.libraries}>
-              {roots.data.map((item) => (
-                <Link
-                  key={item.id}
-                  aria-current={root.id === item.id ? "page" : undefined}
-                  to={address(item.id)}
-                >
-                  {item.name}
-                </Link>
-              ))}
-            </nav>
-          )}
-          <Directory key={address(root.id, path)} root={root} path={path} />
-        </>
-      )}
-    </>
-  );
-}
-
-function Directory({ root, path }: { root: LibraryRoot; path: string }) {
-  const [filter, setFilter] = useState("");
-  const entries = useQuery({
-    queryKey: ["library", root.id, path],
-    queryFn: () => api<Entry[]>("/library/" + root.id + "?path=" + encodeURIComponent(path)),
-    retry: false,
-  });
-  const parts = path ? path.split("/") : [];
-  const shown = entries.data?.filter((item) =>
-    item.name.toLowerCase().includes(filter.trim().toLowerCase()),
-  );
-  return (
-    <>
-      <div className={styles.tools}>
-        <nav aria-label="Folder path">
-          <Link to={address(root.id)} title={root.path}>
-            <FolderOpen size={19} />
-            {root.name}
-          </Link>
-          {parts.map((part, index) => {
-            const to = address(root.id, parts.slice(0, index + 1).join("/"));
-            return (
-              <Link key={to} to={to}>
-                <ChevronRight size={15} />
-                {part}
-              </Link>
-            );
-          })}
-        </nav>
-        <input
-          className={ui.input}
-          type="search"
-          aria-label="Filter this folder"
-          placeholder="Filter this folder"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-        />
-        <button
-          className={ui.ghost}
-          disabled={entries.isFetching}
-          aria-label="Refresh folder"
-          title="Refresh folder"
-          onClick={() => entries.refetch()}
-        >
-          <RefreshCw size={17} />
-        </button>
-      </div>
-      {entries.isPending && (
-        <p className={ui.notice} role="status">
-          Reading folder…
-        </p>
-      )}
-      {entries.error && (
-        <p className={ui.error} role="alert">
-          {entries.error.message}
-        </p>
-      )}
-      {shown?.length === 0 && (
-        <div className={ui.empty}>
-          <FolderOpen />
-          <h2>{entries.data?.length ? "No matching files or folders" : "This folder is empty"}</h2>
-          {entries.data?.length ? (
-            <button className={ui.button} onClick={() => setFilter("")}>
-              Clear filter
-            </button>
-          ) : (
-            <Link to="/" className={ui.button}>
-              Browse titles
-            </Link>
-          )}
-        </div>
-      )}
-      <ul className={styles.list}>
-        {shown?.map((item) => (
-          <li key={item.name}>
-            {item.folder ? (
-              <Link to={address(root.id, [...parts, item.name].join("/"))}>
-                <Folder size={18} />
-                {item.name}
-                <ChevronRight size={16} />
-              </Link>
-            ) : (
-              <div>
-                <FileVideo size={18} />
-                {item.name}
-                <span className={ui.mono}>{formatBytes(item.size)}</span>
-              </div>
-            )}
-          </li>
+      <ul className={styles.tree} role="tree" aria-label="Libraries">
+        {roots.data?.map((root, index) => (
+          <Folder
+            key={root.id}
+            root={root.id}
+            path=""
+            name={root.name}
+            detail={index === 0 ? `${root.path} · main` : root.path}
+            depth={0}
+          />
         ))}
       </ul>
     </>
   );
+}
+
+function Folder({
+  root,
+  path,
+  name,
+  detail,
+  depth,
+}: {
+  root: number;
+  path: string;
+  name: string;
+  detail?: string;
+  depth: number;
+}) {
+  const [open, setOpen] = useState(false);
+  // Loaded only when opened, and again each time it is opened.
+  const entries = useQuery({
+    queryKey: ["library", root, path],
+    queryFn: () => api<Entry[]>(`/library/${root}?path=${encodeURIComponent(path)}`),
+    enabled: open,
+    staleTime: 0,
+  });
+  const indent = { paddingLeft: `${depth * 20 + 4}px` };
+
+  return (
+    <li role="treeitem" aria-expanded={open} aria-selected={false}>
+      <button
+        type="button"
+        className={`${styles.entry} ${depth === 0 ? styles.root : ""}`}
+        style={indent}
+        onClick={() => setOpen(!open)}
+      >
+        <span className={styles.chevron} aria-hidden="true">
+          {open ? "▾" : "▸"}
+        </span>
+        <span className={styles.name}>{name}</span>
+        {detail && <span className={`${ui.mono} ${ui.muted} ${styles.detail}`}>{detail}</span>}
+        {isTitle(path) && <Check label="Downloaded series" />}
+      </button>
+      {open && (
+        <ul role="group" className={styles.group}>
+          {entries.isPending && (
+            <li className={`${styles.entry} ${ui.muted}`} style={{ paddingLeft: `${(depth + 1) * 20 + 26}px` }}>
+              Loading…
+            </li>
+          )}
+          {entries.isError && (
+            <li className={`${styles.entry} ${ui.bad}`} style={{ paddingLeft: `${(depth + 1) * 20 + 26}px` }}>
+              {entries.error.message}
+            </li>
+          )}
+          {entries.isSuccess && entries.data.length === 0 && (
+            <li className={`${styles.entry} ${ui.muted}`} style={{ paddingLeft: `${(depth + 1) * 20 + 26}px` }}>
+              Empty
+            </li>
+          )}
+          {entries.data?.map((entry) => {
+            const below = path ? `${path}/${entry.name}` : entry.name;
+            return entry.folder ? (
+              <Folder key={entry.name} root={root} path={below} name={entry.name} depth={depth + 1} />
+            ) : (
+              <li
+                key={entry.name}
+                role="treeitem"
+                aria-selected={false}
+                className={styles.entry}
+                style={{ paddingLeft: `${(depth + 1) * 20 + 26}px` }}
+              >
+                <span className={`${ui.grow} ${ui.muted}`}>{entry.name}</span>
+                <span className={`${ui.mono} ${ui.muted}`}>{formatBytes(entry.size)}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** A series folder: directly in a library, or in the `Series` folder older versions used. */
+function isTitle(path: string) {
+  const parts = path.split("/");
+  return (parts.length === 1 && parts[0] !== "" && parts[0] !== "Series") ||
+    (parts.length === 2 && parts[0] === "Series");
 }

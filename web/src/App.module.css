@@ -1,344 +1,253 @@
-.shell {
-  --gutter: clamp(20px, 4vw, 48px);
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-}
-.bar,
-.main,
-.footer {
-  width: min(100%, var(--content));
-  margin-inline: auto;
-  padding-inline: var(--gutter);
-}
-.header {
+.bar {
+  /* Opaque already: its controls need no fill of their own. */
+  --control-fill: transparent;
   position: sticky;
   top: 0;
-  z-index: 25;
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  backdrop-filter: blur(18px) saturate(1.4);
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 0 24px;
+  height: 56px;
+  /* One step lighter than the page. */
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
 
-/* A thin light along the bottom of the bar, brightest under the middle. */
-.header::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--accent) 45%, transparent) 50%,
-    transparent
-  );
-  opacity: 0.5;
-  pointer-events: none;
-}
-.bar,
-.links,
-.links a,
-.tools,
-.tools summary,
-.tools > a,
-.footer {
-  display: flex;
-  align-items: center;
-}
-.bar {
-  position: relative;
-  min-height: 70px;
-  gap: clamp(20px, 3.8vw, 60px);
-}
 .brand {
   display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.wordmark {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 25px;
-  font-weight: 730;
-  line-height: 1;
-  letter-spacing: -0.06em;
+  gap: 8px;
+  font-size: var(--size-l);
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 .mark {
-  color: var(--text);
   transition:
     color 300ms var(--ease),
     transform 500ms var(--spring),
     filter 300ms var(--ease);
 }
 
-.brand:hover .mark {
+.wordmark:hover .mark {
   color: var(--accent);
-  transform: rotate(-8deg) scale(1.08);
-  filter: drop-shadow(0 0 10px var(--glow));
-}
-.links {
-  position: relative;
-  gap: clamp(6px, 1vw, 16px);
-  align-self: stretch;
+  transform: rotate(-8deg) scale(1.1);
+  filter: drop-shadow(0 0 8px var(--glow));
 }
 
-/* The bar under the current page, and the pill under the pointer: both slide. */
-.links::before,
-.links::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  pointer-events: none;
+/* A newer release exists: small, quiet, next to the name. */
+.update {
+  align-self: center;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--info) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--info) 14%, transparent);
+  color: var(--info);
+  font-size: var(--size-xs);
+  font-weight: 600;
+  line-height: 16px;
+  transition: background var(--fast);
+}
+
+.update:hover {
+  background: color-mix(in srgb, var(--info) 24%, transparent);
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  overflow-x: auto;
+}
+
+.link {
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: var(--size-s);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    color var(--fast),
+    background var(--fast);
+}
+
+.link:hover {
+  color: var(--text);
+}
+
+/* The current page: a pill behind its link, which slides over from the last page. */
+.link[aria-current="page"] {
+  color: var(--text);
+}
+
+.links {
+  position: relative;
 }
 
 .links::before {
+  content: "";
+  position: absolute;
   top: 50%;
-  height: 34px;
-  margin-top: -17px;
+  left: 0;
+  height: 32px;
+  margin-top: -16px;
   width: var(--pill-w, 0);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--hover);
   opacity: var(--pill-o, 0);
   transform: translateX(var(--pill-x, 0));
   transition:
-    transform 320ms var(--ease),
-    width 320ms var(--ease),
-    opacity 200ms var(--ease);
+    transform 420ms var(--spring),
+    width 420ms var(--spring);
+  pointer-events: none;
 }
 
-.links::after {
-  bottom: -1px;
-  height: 2px;
-  width: var(--bar-w, 0);
-  border-radius: 2px;
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
-  box-shadow: 0 0 14px var(--accent);
-  opacity: var(--bar-o, 0);
-  transform: translateX(var(--bar-x, 0));
-  transition:
-    transform 460ms var(--spring),
-    width 460ms var(--spring);
-}
-.links a,
-.tools {
-  color: var(--text-2);
-  font-weight: 480;
-  font-size: 14px;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-.links a {
+.link {
   position: relative;
-  height: 100%;
-  gap: 6px;
-  padding-inline: 10px;
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  padding: 6px 10px;
+  color: var(--text-2);
   transition: color var(--fast);
 }
-.links a[aria-current],
-.links a:hover,
-.tools summary:hover,
-.tools > a:hover,
+
+.icon:hover {
+  color: var(--text);
+}
+
+/* Who is logged in; the account is changed in Settings. */
+.user {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 6px 4px 6px 12px;
+  color: var(--text-3);
+  font-size: var(--size-s);
+  white-space: nowrap;
+}
+
+.main {
+  /* Pushes the footer to the bottom of a short page. */
+  flex: 1;
+  width: 100%;
+  max-width: var(--content);
+  margin: 0 auto;
+  padding: 56px 24px 96px;
+}
+
+/* Page titles are centred; lists below them use the full column. */
+.main h1 {
+  text-align: center;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 10px;
+  padding: 20px 24px calc(20px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: var(--size-xs);
+}
+
+.footer a {
+  transition: color var(--fast);
+}
+
 .footer a:hover {
   color: var(--text);
 }
-.count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding-inline: 5px;
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font: 600 11px / 1 var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
 
-/* Downloads running: the count breathes. */
-.count[data-live="true"] {
-  animation: breathe 1.8s var(--ease) infinite;
-}
-
-@keyframes breathe {
-  50% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
-  }
-}
-.tools {
-  margin-left: auto;
-  gap: 20px;
-  min-width: 0;
-}
-.tools details {
-  position: relative;
-  min-width: 0;
-}
-.tools summary {
-  list-style: none;
-  gap: 8px;
-  cursor: pointer;
-  padding-block: 12px;
-}
-.tools summary::-webkit-details-marker {
-  display: none;
-}
-.tools summary span {
-  max-width: 112px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.options {
-  position: absolute;
-  right: 0;
-  top: 100%;
-  width: 190px;
-  display: grid;
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
-  box-shadow: 0 20px 50px -10px #000a;
-  transform-origin: top right;
-  animation: menu-in 200ms var(--ease) both;
-}
-
-@keyframes menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.97);
-  }
-}
-.options a,
-.options button {
-  padding: 10px 12px;
-  text-align: left;
-  background: none;
-  border: 0;
-  color: var(--text-2);
-  font: inherit;
-  cursor: pointer;
-  border-radius: 6px;
-}
-.options a:hover,
-.options button:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.menu {
-  display: none;
-}
-.main {
-  flex: 1;
-  padding-block: clamp(28px, 3.3vw, 48px) 72px;
-}
-.footer {
-  gap: 10px;
-  justify-content: center;
-  flex-wrap: wrap;
-  color: var(--text-3);
-  font-size: 12px;
-  padding-block: 24px;
-}
 .commit {
   font-family: var(--font-mono);
 }
+
 .centered {
-  min-height: 100dvh;
   display: grid;
   place-items: center;
-  text-align: center;
+  min-height: 100vh;
   margin: 0;
+  color: var(--text-2);
 }
-@media (max-width: 940px) {
+
+.links {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Phones: the name and the account on the first line, the pages on a second line that
+   scrolls sideways when they do not fit. */
+@media (max-width: 720px) {
   .bar {
-    gap: 20px;
-    min-height: 60px;
+    flex-wrap: wrap;
+    gap: 0 12px;
+    height: auto;
+    padding: 0 12px;
+    padding-top: env(safe-area-inset-top);
   }
-  .menu {
-    display: grid;
-    place-items: center;
-    order: 3;
-    cursor: pointer;
-    color: var(--text);
-    background: none;
-    border: 0;
-    padding: 10px;
-    margin-right: -10px;
-  }
-  .links {
-    display: none;
-    position: absolute;
-    inset: 100% 0 auto;
-    background: color-mix(in srgb, var(--bg) 94%, transparent);
-    -webkit-backdrop-filter: blur(18px);
-    backdrop-filter: blur(18px);
-    border-block: 1px solid var(--line);
-    padding: 10px var(--gutter) 16px;
-    box-shadow: 0 14px 18px #0003;
-  }
-  .links[data-expanded="true"] {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 0 20px;
-  }
-  .links a {
-    padding: 12px 0;
-  }
-  .links a[aria-current] {
-    color: var(--accent);
-  }
-  .links::before,
-  .links::after {
-    display: none;
-  }
-}
-@media (max-width: 560px) {
-  .shell {
-    --gutter: 16px;
-  }
-  .tools summary span {
-    max-width: 88px;
-  }
-  .main {
-    padding-top: 22px;
-  }
+
   .brand {
-    font-size: 24px;
+    min-height: 48px;
+    align-items: center;
   }
-  .bar {
-    gap: 16px;
+
+  .nav {
+    display: contents;
   }
-  .footer {
-    gap: 6px;
+
+  .icon {
+    margin-left: auto;
+  }
+
+  .links {
+    order: 1;
+    flex: 0 0 calc(100% + 24px);
+    margin: 0 -12px;
+    padding: 0 12px 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .links::-webkit-scrollbar {
+    display: none;
+  }
+
+  .link {
+    padding: 8px 12px;
+  }
+
+  .main {
+    padding: 32px 16px 64px;
   }
 }
 
-/* While Kura answers for the first time: the kanji decodes, a spinner under it. */
-.boot {
-  display: grid;
-  min-height: 100dvh;
-  place-items: center;
-  align-content: center;
-  gap: 8px;
+.count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: var(--size-xs);
+  font-weight: 600;
 }
 
-.bootField {
-  width: min(92vw, 520px);
-  height: min(48vh, 360px);
-}
-
-/* Each page arrives with a short focus pull. */
-.enter {
-  animation: enter 480ms var(--ease) backwards;
-}
-
-@keyframes enter {
-  from {
-    opacity: 0;
-    filter: blur(6px);
-    transform: translateY(6px);
+@media (max-width: 720px) {
+  .links::before {
+    top: calc(50% - 4px);
   }
 }

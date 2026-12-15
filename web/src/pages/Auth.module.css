@@ -1,62 +1,37 @@
-/* The kanji fills the left half, drifting; the form sits quietly on the right. */
 .page {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(360px, 1fr);
-  min-height: 100dvh;
-  align-items: center;
+  place-items: center;
+  min-height: 100vh;
+  padding: 16px;
 }
-.art {
-  position: relative;
-  height: 100dvh;
-  border-right: 1px solid var(--line);
-  background: radial-gradient(
-    60% 50% at 50% 50%,
-    color-mix(in srgb, var(--accent) 9%, transparent),
-    transparent 70%
-  );
-  mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 100%);
-}
+
 .form {
-  width: min(100%, 360px);
-  justify-self: center;
-  padding: 32px 20px;
-  animation: form-in 700ms var(--ease) 200ms both;
-}
-@keyframes form-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-}
-@media (max-width: 900px) {
-  .page {
-    grid-template-columns: 1fr;
-    align-content: start;
-  }
-  .art {
-    height: 34vh;
-    border-right: 0;
-    mask-image: linear-gradient(180deg, #000 60%, transparent 100%);
-  }
-}
-.form > a:first-child {
-  display: inline-flex;
-  margin-bottom: 42px;
-}
-.form h1 {
-  font-size: 32px;
-  letter-spacing: -0.04em;
-}
-.form h1 + p {
-  text-align: left;
-  margin-top: 8px;
-}
-.form button:not([type]),
-.form button[type="submit"] {
   width: 100%;
-  min-height: 44px;
-  font-size: 15px;
+  max-width: 360px;
 }
+
+/* The kanji 蔵 drifting above the name; the name sits on its foot. */
+.form .art {
+  height: 210px;
+  margin-bottom: -48px;
+  mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
+}
+
+/* The name and its note sit centred above the fields. */
+.form > h1,
+.form > p {
+  text-align: center;
+}
+
+.form > h1 {
+  position: relative;
+  font-size: clamp(40px, 8vw, 56px);
+  letter-spacing: -0.05em;
+  text-shadow:
+    0 0 20px var(--bg),
+    0 0 40px var(--bg);
+}
+
 /* "Forgot password?" and "Back to login" under the form. */
 .aside {
   margin: 20px 0 0;

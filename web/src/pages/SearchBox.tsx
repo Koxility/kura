@@ -3,19 +3,20 @@ import {
   type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { api, type Series, type SeriesSummary, type Site, siteNames } from "../api";
-import { CornerDownLeft, Search } from "lucide-react";
 import { Check } from "../Check";
 import { Decode } from "../fx/Decode";
 import { prefersReducedMotion } from "../fx/noise";
 import { highlight, prepare, suggest } from "../suggest";
+import ui from "../ui.module.css";
 import styles from "./SearchBox.module.css";
 
 /** Suggestions shown at once. */
@@ -49,13 +50,9 @@ function catalogQuery(site: Site) {
   };
 }
 
-export function seriesQuery(site: Site, slug: string) {
+function seriesQuery(site: Site, slug: string) {
   const path = `/series/${site}/${slug}`;
-  return {
-    queryKey: ["series", site, slug],
-    queryFn: () => api<Series>(path),
-    staleTime: 10 * 60_000,
-  };
+  return { queryKey: ["series", site, slug], queryFn: () => api<Series>(path), staleTime: 10 * 60_000 };
 }
 
 /** The search field with suggestions from the site's full list while typing. A suggestion
@@ -64,14 +61,20 @@ export function SearchBox({
   site,
   term,
   onSearch,
+  children,
   hints = [],
+  searching = false,
 }: {
   site: Site;
   /** The search shown now; the field starts with it. */
   term: string;
   onSearch: (term: string) => void;
+  /** More buttons after "Search". */
+  children?: ReactNode;
   /** Titles the empty field types out, one after another, as ideas. */
   hints?: string[];
+  /** The results of the search shown now are still loading. */
+  searching?: boolean;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -82,15 +85,14 @@ export function SearchBox({
   const [active, setActive] = useState(-1);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const location = useLocation();
-  const catalog = useQuery({ ...catalogQuery(site), enabled: open });
+  const catalog = useQuery(catalogQuery(site));
   const entries = useMemo(() => prepare(catalog.data ?? []), [catalog.data]);
   const typed = draft.trim();
   const found = useMemo(() => suggest(entries, typed, SUGGESTIONS), [entries, typed]);
   const shown = open && typed !== "";
   const allRow = found.length;
   const hint = useTypewriter(draft === "" ? hints : []);
-  // The title the panel shows on the left: the picked row, else the first one.
+  // The title shown large on the left of the suggestions: the picked row, else the first.
   const focus = found[active >= 0 && active < allRow ? active : 0]?.series;
   const [previewSlug, setPreviewSlug] = useState<string>();
   useEffect(() => {
@@ -103,6 +105,11 @@ export function SearchBox({
     enabled: shown && previewSlug !== undefined && previewSlug === focus?.slug,
   });
   const covers = shown ? knownCovers(client) : new Map<string, string>();
+  const focusCover =
+    focus &&
+    ((preview.data?.summary.slug === focus.slug && preview.data.summary.cover_url) ||
+      covers.get(focus.slug));
+  const focusStory = preview.data?.summary.slug === focus?.slug ? preview.data?.description : "";
   const optionId = (index: number) => `${listId}-${index}`;
 
   // Loads the full results once typing pauses; a later keystroke cancels it.
@@ -128,7 +135,6 @@ export function SearchBox({
   function pick(index: number) {
     setActive(index);
     preload(index);
-    if (index >= 0) document.getElementById(optionId(index))?.scrollIntoView({ block: "nearest" });
   }
 
   function submit(event?: FormEvent<HTMLFormElement>) {
@@ -160,153 +166,146 @@ export function SearchBox({
     }
   }
 
-  const focusCover =
-    focus &&
-    ((preview.data?.summary.slug === focus.slug && preview.data.summary.cover_url) ||
-      covers.get(focus.slug));
-  const focusStory = preview.data?.summary.slug === focus?.slug ? preview.data?.description : "";
-
   return (
-    <form role="search" className={styles.search} onSubmit={submit} data-open={shown}>
-      <div className={styles.ring}>
-        <div className={styles.field}>
-          <button className={styles.submit} aria-label="Search">
-            <Search size={18} />
-          </button>
-          {!draft && hint && (
-            <span className={styles.hint} aria-hidden="true">
-              {hint}
-              <i className={styles.caret} />
-            </span>
-          )}
-          {!draft && <kbd>/</kbd>}
-          <input
-            autoFocus={!!location.state?.search}
-            className={styles.input}
-            name="q"
-            type="search"
-            value={draft}
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={hints.length ? "" : `Search ${siteNames[site]}`}
-            aria-label={`Search ${siteNames[site]}`}
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={shown}
-            aria-controls={listId}
-            aria-activedescendant={shown && active >= 0 ? optionId(active) : undefined}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setOpen(true);
-              setActive(-1);
-            }}
-            onFocus={() => setOpen(true)}
-            onBlur={() => setOpen(false)}
-            onKeyDown={onKeyDown}
-          />
-          {shown && catalog.isFetching && <span className={styles.scan} aria-hidden="true" />}
-        </div>
-      </div>
-      <div
-        className={styles.panel}
-        hidden={!shown}
-        // Keeps the focus in the field, so a click on a row is not lost to its blur.
-        onMouseDown={(event) => event.preventDefault()}
-      >
-        {focus && (
-          <Link
-            to={`/series/${focus.site}/${focus.slug}`}
-            className={styles.preview}
-            tabIndex={-1}
-            aria-hidden="true"
-            onClick={() => setOpen(false)}
-          >
-            <span className={styles.frame} key={focus.slug + (focusCover ? "+" : "")}>
-              {focusCover ? (
-                <img src={focusCover} alt="" referrerPolicy="no-referrer" />
-              ) : (
-                <span className={styles.blank}>{focus.title.charAt(0)}</span>
-              )}
-            </span>
-            <Decode as="span" className={styles.previewTitle} text={focus.title} duration={420} />
-            <span className={styles.previewStory}>
-              {focusStory || (preview.isFetching ? "Reading the page…" : "")}
-            </span>
-            <span className={styles.previewKey}>
-              <CornerDownLeft size={13} /> to open
-            </span>
-          </Link>
+    <form role="search" className={styles.search} onSubmit={submit}>
+      <div className={styles.field}>
+        {!draft && hint && (
+          <span className={styles.hint} aria-hidden="true">
+            {hint}
+            <i className={styles.caret} />
+          </span>
         )}
-        <div id={listId} role="listbox" aria-label="Suggestions" className={styles.list}>
-          {found.map(({ series, alias }, index) => {
-            const cover = covers.get(series.slug);
-            return (
-              <Link
-                key={series.slug}
-                id={optionId(index)}
-                role="option"
-                aria-selected={index === active}
-                tabIndex={-1}
-                className={styles.option}
-                style={{ "--i": index } as CSSProperties}
-                to={`/series/${series.site}/${series.slug}`}
-                onClick={() => setOpen(false)}
-                onPointerEnter={() => pick(index)}
-              >
-                {cover ? (
-                  <img
-                    className={styles.thumb}
-                    src={cover}
-                    alt=""
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                  />
+        <input
+          className={ui.input}
+          name="q"
+          type="search"
+          value={draft}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={hints.length ? "" : `Search ${siteNames[site]}`}
+          aria-label={`Search ${siteNames[site]}`}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={shown}
+          aria-controls={listId}
+          aria-activedescendant={shown && active >= 0 ? optionId(active) : undefined}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setOpen(true);
+            setActive(-1);
+          }}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={onKeyDown}
+        />
+        <div
+          className={styles.panel}
+          hidden={!shown}
+          // Keeps the focus in the field, so a click on a row is not lost to its blur.
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {focus && (
+            <Link
+              to={`/series/${focus.site}/${focus.slug}`}
+              className={styles.preview}
+              tabIndex={-1}
+              aria-hidden="true"
+              onClick={() => setOpen(false)}
+            >
+              <span className={styles.frame} key={focus.slug + (focusCover ? "+" : "")}>
+                {focusCover ? (
+                  <img src={focusCover} alt="" referrerPolicy="no-referrer" />
                 ) : (
-                  <span className={styles.initial} aria-hidden="true">
-                    {series.title.charAt(0)}
-                  </span>
+                  <span className={styles.blank}>{focus.title.charAt(0)}</span>
                 )}
-                <span className={styles.names}>
-                  <span className={styles.title}>
-                    <Marked text={series.title} typed={typed} />
-                  </span>
-                  {alias && (
-                    <span className={styles.alias}>
-                      <Marked text={alias} typed={typed} />
+              </span>
+              <Decode className={styles.previewTitle} text={focus.title} duration={420} />
+              <span className={styles.previewStory}>
+                {focusStory || (preview.isFetching ? "Reading the page…" : "")}
+              </span>
+            </Link>
+          )}
+          <div id={listId} role="listbox" aria-label="Suggestions" className={styles.list}>
+            {found.map(({ series, alias }, index) => {
+              const cover = covers.get(series.slug);
+              return (
+                <Link
+                  key={series.slug}
+                  id={optionId(index)}
+                  role="option"
+                  aria-selected={index === active}
+                  tabIndex={-1}
+                  className={styles.option}
+                  style={{ "--i": index } as CSSProperties}
+                  to={`/series/${series.site}/${series.slug}`}
+                  onClick={() => setOpen(false)}
+                  onPointerEnter={() => pick(index)}
+                >
+                  {cover ? (
+                    <img
+                      className={styles.thumb}
+                      src={cover}
+                      alt=""
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <span className={styles.initial} aria-hidden="true">
+                      {series.title.charAt(0)}
                     </span>
                   )}
-                </span>
-                {series.downloaded && <Check label="Already downloaded" />}
-              </Link>
-            );
-          })}
-          {found.length === 0 && (
-            <div className={styles.status}>
-              {catalog.isPending
-                ? "Loading titles…"
-                : catalog.isError
-                  ? "Suggestions are unavailable right now."
-                  : `No title matches “${typed}”.`}
-            </div>
-          )}
-          <button
-            type="submit"
-            id={optionId(allRow)}
-            role="option"
-            aria-selected={active === allRow}
-            tabIndex={-1}
-            className={`${styles.option} ${styles.all}`}
-            onPointerEnter={() => pick(allRow)}
-          >
-            <span className={styles.allIcon} aria-hidden="true">
-              <CornerDownLeft size={15} />
-            </span>
-            <span className={styles.title}>
-              All results for “<strong>{typed}</strong>”
-            </span>
-          </button>
+                  <span className={styles.names}>
+                    <span className={styles.title}>
+                      <Marked text={series.title} typed={typed} />
+                    </span>
+                    {alias && (
+                      <span className={styles.alias}>
+                        <Marked text={alias} typed={typed} />
+                      </span>
+                    )}
+                  </span>
+                  {series.downloaded && <Check label="Already downloaded" />}
+                </Link>
+              );
+            })}
+            {found.length === 0 && (
+              <div className={styles.status}>
+                {catalog.isPending
+                  ? "Loading titles…"
+                  : catalog.isError
+                    ? "Suggestions are unavailable right now."
+                    : `No title matches “${typed}”.`}
+              </div>
+            )}
+            <button
+              type="submit"
+              id={optionId(allRow)}
+              role="option"
+              aria-selected={active === allRow}
+              tabIndex={-1}
+              className={`${styles.option} ${styles.all}`}
+              onPointerEnter={() => pick(allRow)}
+            >
+              <span className={styles.allIcon} aria-hidden="true">
+                ⏎
+              </span>
+              <span className={styles.title}>
+                All results for “<strong>{typed}</strong>”
+              </span>
+            </button>
+          </div>
         </div>
       </div>
+      <button className={`${ui.primary} ${styles.go}`} data-busy={searching}>
+        <span className={styles.goLabel}>Search</span>
+        <span className={styles.goIcon} aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+        </span>
+      </button>
+      {children}
       <div className={styles.announce} aria-live="polite">
         {shown && !catalog.isPending ? `${found.length} suggestions` : ""}
       </div>

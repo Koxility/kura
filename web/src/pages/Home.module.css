@@ -1,120 +1,56 @@
-/* The top of Discover: the kanji 蔵 in drifting ASCII across the whole width, the site
-   switch, search and the two ways to browse set into its lower edge. */
+/* The kanji 蔵 in drifting ASCII, full width behind the wordmark, which sits on its foot. */
 .hero {
   position: relative;
   display: grid;
   align-items: end;
-  z-index: 3;
-  min-height: clamp(320px, 46vh, 460px);
-  margin-top: calc(-1 * clamp(28px, 3.3vw, 48px));
-  padding-bottom: 8px;
-  margin-bottom: 28px;
+  height: clamp(220px, 30vh, 300px);
+  margin: -32px 0 28px;
   isolation: isolate;
-  transition: min-height 500ms var(--ease);
 }
 
-.hero[data-compact="true"] {
-  min-height: 210px;
-}
-
-.ascii {
+.hero .ascii {
   position: absolute;
   z-index: -1;
-  top: 0;
-  left: 50%;
+  inset: 0 auto 0 50%;
   width: 100vw;
-  height: calc(100% - 46px);
   transform: translateX(-50%);
   mask-image:
-    linear-gradient(180deg, #000 55%, transparent 100%),
-    linear-gradient(90deg, transparent 0%, #000 22%, #000 78%, transparent 100%);
+    linear-gradient(180deg, #000 45%, transparent 100%),
+    linear-gradient(90deg, transparent 0%, #000 25%, #000 75%, transparent 100%);
   mask-composite: intersect;
 }
 
-.explore {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: min(100%, 980px);
-  margin-inline: auto;
+.title {
+  margin: 0;
+  text-align: center;
+  font-size: clamp(48px, 9vw, 88px);
+  letter-spacing: -0.05em;
+  line-height: 1;
+  text-shadow:
+    0 0 24px var(--bg),
+    0 0 48px var(--bg);
 }
 
-.sources,
-.actions {
-  display: flex;
+/* Random: the die turns over on hover and keeps rolling while a title is picked. */
+.random {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
-/* One pill slides to the picked site. */
-.sources {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(var(--count), 1fr);
-  padding: 4px;
-  gap: 0;
-  height: 56px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-}
-
-.sources::before {
-  content: "";
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 4px;
-  width: calc((100% - 8px) / var(--count));
-  border-radius: 10px;
-  background: var(--hover);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 6%),
-    0 0 0 1px rgb(255 255 255 / 4%);
-  transform: translateX(calc(var(--index) * 100%));
-  transition: transform 420ms var(--spring);
-}
-
-.sources button {
-  position: relative;
-  border: none;
-  background: none;
-  cursor: pointer;
-  color: var(--text-2);
-  font: 520 14px var(--font);
-  padding: 0 16px;
-  border-radius: 10px;
-  transition: color var(--fast);
-}
-
-.sources button:hover,
-.sources button[aria-pressed="true"] {
-  color: var(--text);
-}
-
-.actions button {
-  height: 56px;
-  padding-inline: 18px;
-  border-radius: 14px;
-  font-size: 14px;
-  font-weight: 500;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-}
-
-.actions button svg {
+.die {
+  display: inline-block;
+  font-size: 18px;
+  line-height: 1;
   transition: transform 500ms var(--spring);
 }
 
-.actions button:hover svg {
-  transform: rotate(-90deg);
+.random:hover .die {
+  transform: rotate(180deg);
 }
 
-.actions button[data-rolling="true"] svg {
-  animation: roll 500ms linear infinite;
+.random[data-rolling="true"] .die {
+  animation: roll 400ms linear infinite;
 }
 
 @keyframes roll {
@@ -123,152 +59,10 @@
   }
 }
 
-@media (max-width: 840px) {
-  .hero {
-    min-height: 330px;
-  }
-  .ascii {
-    height: calc(100% - 110px);
-  }
-  .explore {
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 10px;
-  }
-  .explore form {
-    flex-basis: 100%;
-    order: 3;
-  }
-  .sources,
-  .actions button {
-    height: 44px;
-  }
-  .sources button {
-    padding-inline: 12px;
-  }
-  .actions button {
-    padding-inline: 12px;
-    border-radius: 12px;
-  }
+.genre {
+  margin-top: 28px;
 }
 
-@media (max-width: 520px) {
-  .hero {
-    min-height: 330px;
-  }
-  .hero[data-compact="true"] {
-    min-height: 190px;
-  }
-  .sources {
-    flex: 1;
-  }
-  .sources button {
-    font-size: 13px;
-    padding-inline: 8px;
-  }
-  .actions {
-    gap: 6px;
-  }
-  .actions button {
-    width: 44px;
-    padding: 0;
-  }
-  .label {
-    display: none;
-  }
-}
-
-.hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-@media (max-width: 840px) {
-  .explore {
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 26px;
-  }
-  .explore form {
-    flex-basis: 100%;
-    order: 3;
-  }
-  .sources button {
-    padding-inline: 10px;
-  }
-  .actions button {
-    height: 38px;
-    padding-inline: 10px;
-  }
-}
-@media (max-width: 520px) {
-  .sources {
-    padding: 3px;
-  }
-  .sources button {
-    font-size: 13px;
-    height: 32px;
-    padding-inline: 7px;
-  }
-  .actions {
-    gap: 12px;
-  }
-  .actions button {
-    border: 0;
-    font-size: 13px;
-    padding: 0;
-    gap: 5px;
-  }
-  .actions button svg {
-    width: 15px;
-  }
-}
-@media (max-width: 385px) {
-  .actions button svg {
-    display: none;
-  }
-  .actions {
-    gap: 8px;
-  }
-  .explore {
-    column-gap: 5px;
-  }
-}
-.results {
-  display: flex;
-  justify-content: space-between;
-}
-.results button:first-child {
-  padding-left: 0;
-}
-.query {
-  margin: 20px 0 26px;
-}
-.genres {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
-  margin-top: 22px;
-}
-.genres button {
-  background: var(--hover);
-  color: var(--text);
-  font: 500 14px var(--font);
-  padding: 12px;
-  text-align: left;
-  border: 0;
-  border-radius: 8px;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-.genres button:hover,
-.genres button[aria-pressed="true"] {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
 /* Newest episodes: which episode, language, title, and when on the right. */
 .episode {
   display: grid;

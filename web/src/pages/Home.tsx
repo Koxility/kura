@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   api,
@@ -8,20 +8,21 @@ import {
   type SeriesSummary,
   type Site,
   siteNames,
+  siteNouns,
   statusQuery,
 } from "../api";
 import { Flag } from "../Flag";
 import ui from "../ui.module.css";
 import styles from "./Home.module.css";
 import { SearchBox, searchQuery } from "./SearchBox";
-import { Modal } from "../Modal";
-import { ArrowLeft, Shuffle, SlidersHorizontal } from "lucide-react";
-import { Shelf, SeriesGrid } from "./SeriesGrid";
+import { SeriesGrid } from "./SeriesGrid";
 import { AsciiField } from "../fx/AsciiField";
 import { Decode } from "../fx/Decode";
 
+/** Two rows on a wide screen. */
+const SHOWN = 12;
+
 export function Home() {
-  const [picker, setPicker] = useState(false);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const status = useQuery(statusQuery);
@@ -33,7 +34,7 @@ export function Home() {
   const list = (key: string, path: string) => ({
     queryKey: [key, site, path],
     queryFn: () => api<SeriesSummary[]>(path),
-    enabled: site !== undefined && !genre && !term,
+    enabled: site !== undefined,
     staleTime: 10 * 60_000,
   });
   const results = useQuery({
@@ -47,7 +48,7 @@ export function Home() {
     initialPageParam: 1,
     // An empty page means the genre has no more.
     getNextPageParam: (last, pages) => (last.length > 0 ? pages.length + 1 : undefined),
-    enabled: site !== undefined && genre !== "" && !term,
+    enabled: site !== undefined && genre !== "",
     staleTime: 10 * 60_000,
   });
   const genreTitles = inGenre.data?.pages.flat();
@@ -56,7 +57,7 @@ export function Home() {
   const genres = useQuery({
     queryKey: ["genres", site],
     queryFn: () => api<Genre[]>(`/genres/${site}`),
-    enabled: site !== undefined && (picker || !!genre),
+    enabled: site !== undefined,
     staleTime: 60 * 60_000,
   });
   const random = useMutation({
@@ -64,147 +65,129 @@ export function Home() {
     onSuccess: (series) => navigate(`/series/${series.site}/${series.slug}`),
   });
 
-  if (site === undefined)
+  /** Keeps the site in the address and sets or clears the rest. */
+  function show(next: { site?: Site; q?: string; genre?: string }) {
+    const merged = { site: next.site ?? site ?? "", q: next.q ?? "", genre: next.genre ?? "" };
+    setParams(Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== "")));
+  }
+
+  if (status.isSuccess && site === undefined) {
     return (
-      <p className={ui.notice}>
-        Every site is switched off. An admin can enable one in the settings.
-      </p>
+      <>
+        <h1 className={styles.title}>Kura</h1>
+        <p className={ui.notice}>Every site is switched off. An admin can enable one in the settings.</p>
+      </>
     );
-  const browse = (
-    <button className={ui.button} aria-label="Genres" onClick={() => setPicker(true)}>
-      <SlidersHorizontal size={17} />
-      <span className={styles.label}>Genres</span>
-    </button>
-  );
+  }
+  if (site === undefined) return null;
+  const noun = siteNouns[site];
+
   const hints = (popular.data ?? latest.data ?? []).slice(0, 8).map((series) => series.title);
-  const compact = Boolean(term || genre);
   return (
     <>
-      <section className={styles.hero} data-compact={compact}>
-        <AsciiField className={styles.ascii} pulse={site} size={10} />
-        <div className={styles.explore}>
-          <div
-            className={styles.sources}
-            role="group"
-            aria-label="Site"
-            style={
-              {
-                "--count": enabled.length,
-                "--index": enabled.indexOf(site),
-              } as CSSProperties
-            }
+      <div className={styles.hero}>
+        <AsciiField className={styles.ascii} pulse={site} size={9} />
+        <Decode as="h1" className={styles.title} text="Kura" replay={site} duration={600} />
+      </div>
+      <div className={ui.segmented} role="group" aria-label="Site">
+        {enabled.map((option) => (
+          <button
+            key={option}
+            type="button"
+            className={ui.segment}
+            aria-pressed={option === site}
+            onClick={() => show({ site: option })}
           >
-            {enabled.map((option) => (
-              <button
-                key={option}
-                aria-pressed={option === site}
-                onClick={() => setParams(term ? { site: option, q: term } : { site: option })}
-              >
-                {siteNames[option]}
-              </button>
-            ))}
-          </div>
-          <SearchBox
-            key={site + "/" + term}
-            site={site}
-            term={term}
-            hints={hints}
-            onSearch={(q) => setParams(q ? { site, q } : { site })}
-          />
-          <div className={styles.actions}>
-            {browse}
-            <button
-              className={ui.button}
-              disabled={random.isPending}
-              data-rolling={random.isPending}
-              aria-label="Random title"
-              onClick={() => random.mutate()}
-            >
-              <Shuffle size={17} />
-              <span className={styles.label}>{random.isPending ? "Rolling…" : "Random"}</span>
-            </button>
-          </div>
-        </div>
-      </section>
+            {siteNames[option]}
+          </button>
+        ))}
+      </div>
+
+      <SearchBox
+        // Starts over when the term changes elsewhere, e.g. with the back button.
+        key={`${site}/${term}`}
+        site={site}
+        term={term}
+        onSearch={(q) => show({ q })}
+        hints={hints}
+        searching={term !== "" && results.isFetching}
+      >
+        <button
+          type="button"
+          className={`${ui.button} ${styles.random}`}
+          disabled={random.isPending}
+          data-rolling={random.isPending}
+          onClick={() => random.mutate()}
+        >
+          <span className={styles.die} aria-hidden="true">
+            {random.isPending ? "⚂" : "⚄"}
+          </span>
+          Random
+        </button>
+      </SearchBox>
       {random.isError && (
-        <p role="alert" className={ui.error}>
+        <p className={ui.error} role="alert">
           {random.error.message}
         </p>
       )}
-      {picker && (
-        <Modal title="Browse genres" onClose={() => setPicker(false)}>
-          {genres.isPending && <p role="status">Loading genres…</p>}
-          {genres.isError && (
-            <p className={ui.error} role="alert">
-              {genres.error.message}
-            </p>
-          )}
-          <div className={styles.genres}>
-            {genres.data?.map((option) => (
-              <button
-                key={option.slug}
-                aria-pressed={option.slug === genre}
-                onClick={() => {
-                  setPicker(false);
-                  setParams({ site, genre: option.slug });
-                }}
-              >
-                {option.name}
-              </button>
-            ))}
-          </div>
-        </Modal>
-      )}
-      {term || genre ? (
-        <section>
-          <div className={styles.results}>
-            <button className={ui.ghost} onClick={() => setParams({ site })}>
-              <ArrowLeft size={17} />
-              Discover
-            </button>
-          </div>
-          <Decode
-            as="h1"
-            className={styles.query}
-            text={
-              term
-                ? "Results for “" + term + "”"
-                : (genres.data?.find((option) => option.slug === genre)?.name ?? genre)
-            }
-          />
-          {term ? (
-            <SeriesGrid query={results} empty={`Nothing found for “${term}”.`} />
-          ) : (
-            <>
+
+      {term ? (
+        <SeriesGrid query={results} empty={`Nothing found for “${term}”.`} />
+      ) : (
+        <>
+          <section>
+            <h2 className={ui.section}>Discover by Genre</h2>
+            {genres.isError && (
+              <p className={ui.error} role="alert">
+                {genres.error.message}
+              </p>
+            )}
+            <ul className={ui.chips}>
+              {genres.data?.map((option) => (
+                <li key={option.slug}>
+                  <button
+                    type="button"
+                    className={ui.chip}
+                    aria-pressed={option.slug === genre}
+                    onClick={() => show({ genre: option.slug === genre ? "" : option.slug })}
+                  >
+                    {option.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+          {genre ? (
+            <section className={styles.genre}>
               <SeriesGrid
                 query={{ ...inGenre, data: genreTitles }}
                 empty="Nothing in this genre."
               />
-              {inGenre.isFetchNextPageError ? (
-                <button className={ui.button} onClick={() => inGenre.fetchNextPage()}>
-                  Retry next page
-                </button>
-              ) : (
-                <MoreWhenSeen
-                  hasMore={inGenre.hasNextPage}
-                  loading={inGenre.isFetchingNextPage}
-                  onSeen={() => inGenre.fetchNextPage()}
-                />
-              )}
+              <MoreWhenSeen
+                hasMore={inGenre.hasNextPage}
+                loading={inGenre.isFetchingNextPage}
+                onSeen={() => inGenre.fetchNextPage()}
+              />
+            </section>
+          ) : (
+            <>
+              <section>
+                <h2 className={ui.section}>New {noun}</h2>
+                <SeriesGrid query={latest} limit={SHOWN} empty="Nothing new right now." />
+              </section>
+              <section>
+                <h2 className={ui.section}>Popular {noun}</h2>
+                <SeriesGrid query={popular} limit={SHOWN} empty="Nothing listed right now." />
+              </section>
+              <LatestEpisodes site={site} />
             </>
           )}
-        </section>
-      ) : (
-        <div key={site}>
-          <h1 className={styles.hidden}>Discover {siteNames[site]}</h1>
-          <Shelf title="Popular now" query={popular} empty="Nothing listed right now." />
-          <Shelf title="Recently added" query={latest} empty="Nothing new right now." />
-          <LatestEpisodes site={site} />
-        </div>
+        </>
       )}
     </>
   );
 }
+
 /** Rows shown before "Show all". */
 const FIRST_EPISODES = 12;
 

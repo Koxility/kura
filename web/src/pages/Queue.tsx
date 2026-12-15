@@ -1,281 +1,45 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { Link } from "react-router";
+import { useState } from "react";
 import {
   api,
+  episodeCode,
   formatBytes,
-  jobsQuery,
-  languageLabel,
-  siteNames,
-  statusQuery,
   type Defaults,
   type Job,
   type JobState,
+  jobsQuery,
+  languageLabel,
+  statusQuery,
 } from "../api";
-import { Pause, Play, ChevronDown, ChevronRight, Download } from "lucide-react";
-import { Confirm } from "../Modal";
-import {
-  applyBatch,
-  batch,
-  code,
-  filters,
-  isActive,
-  queueModel,
-  type Batch,
-  type Filter,
-  type Group,
-  type Sort,
-} from "../queue/model";
 import ui from "../ui.module.css";
 import { AsciiBar, Decode } from "../fx/Decode";
 import styles from "./Queue.module.css";
 
-const labels = {
-  all: "All",
-  active: "Active",
-  failed: "Failed",
-  done: "Done",
-  cancelled: "Cancelled",
+/** All queued episodes of one title, shown as one entry. */
+interface Group {
+  key: string;
+  title: string;
+  jobs: Job[];
+  state: GroupState;
+}
+
+/** What a title's downloads add up to; the filters work on this. */
+type GroupState = "active" | "done" | "failed" | "cancelled";
+
+const filters: { id: "all" | GroupState; title: string }[] = [
+  { id: "all", title: "All" },
+  { id: "active", title: "Active" },
+  { id: "done", title: "Done" },
+  { id: "failed", title: "Failed" },
+  { id: "cancelled", title: "Cancelled" },
+];
+
+const sorts = {
+  queue: "Queue order",
+  newest: "Newest first",
+  oldest: "Oldest first",
 };
-const sorts = { queue: "Queue order", newest: "Newest first", oldest: "Oldest first" };
-type Command = Batch | { paused: boolean };
-
-async function execute(command: Command) {
-  if ("paused" in command) {
-    await api("/queue/pause", "PUT", command);
-    return command.paused ? "Queue paused." : "Queue resumed.";
-  }
-  const { changed, skipped } = await applyBatch(command, (part) =>
-    api("/queue/batch", "POST", part),
-  );
-  const verb =
-    command.action === "cancel"
-      ? "cancelled"
-      : command.action.startsWith("clear")
-        ? "cleared"
-        : "requeued";
-  return (
-    `${changed} ${changed === 1 ? "episode" : "episodes"} ${verb}.` +
-    (skipped ? ` Skipped ${skipped} that changed in the meantime.` : "")
-  );
-}
-
-export function Queue({ admin }: { admin: boolean }) {
-  const client = useQueryClient();
-  const queue = useQuery(jobsQuery);
-  const defaults = useQuery(statusQuery).data?.defaults;
-  const [filter, setFilter] = useState<Filter>("all");
-  const [sort, setSort] = useState<Sort>("queue");
-  const [term, setTerm] = useState("");
-  const [open, setOpen] = useState<string[]>([]);
-  const [confirmation, setConfirmation] = useState<Batch | null>(null);
-  const action = useMutation({
-    mutationFn: execute,
-    onSettled: () => client.invalidateQueries({ queryKey: jobsQuery.queryKey }),
-  });
-  const act = (command: Batch) => {
-    if (
-      (command.action === "cancel" && command.ids.length > 1) ||
-      command.action.startsWith("clear")
-    ) {
-      setConfirmation(command);
-    } else {
-      action.mutate(command);
-    }
-  };
-  const jobs = queue.data?.jobs;
-  const paused = queue.data?.paused;
-  const { shown, counts } = useMemo(
-    () => queueModel(jobs ?? [], term, filter, sort),
-    [jobs, term, filter, sort],
-  );
-  const matches = shown.flatMap((group) => group.jobs);
-  const retry = batch("retry_failed", matches);
-  const clear = batch(
-    filter === "failed"
-      ? "clear_failed"
-      : filter === "cancelled"
-        ? "clear_cancelled"
-        : "clear_done",
-    matches,
-  );
-  const busy = action.isPending;
-  const cancelling = confirmation?.action === "cancel";
-  const running = jobs?.filter((job) => job.state === "running") ?? [];
-  const speed = running.reduce((sum, job) => sum + Math.max(0, job.speed ?? 0), 0);
-
-  return (
-    <>
-      <header className={styles.header}>
-        <Decode as="h1" text="Queue" />
-        {admin && queue.data && (
-          <button
-            type="button"
-            className={paused ? ui.primary : ui.button}
-            disabled={busy}
-            onClick={() => action.mutate({ paused: !paused })}
-          >
-            {paused ? <Play size={16} /> : <Pause size={16} />}
-            {paused ? "Resume queue" : "Pause queue"}
-          </button>
-        )}
-      </header>
-      {queue.data && (paused || !!jobs?.length) && (
-        <p className={styles.overview}>
-          {paused && <strong className={ui.warn}>Paused · </strong>}
-          {running.length > 0 && <>{running.length} downloading · </>}
-          {speed > 0 && <span className={ui.mono}>{formatBytes(speed)}/s · </span>}
-          {paused
-            ? "Running downloads can finish. Waiting episodes start on resume."
-            : `${jobs?.filter((job) => job.state === "queued").length} waiting`}
-        </p>
-      )}
-      {!!jobs?.length && (
-        <>
-          <div className={styles.filters} role="group" aria-label="Filter episodes">
-            {filters.map((id) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={id === filter}
-                onClick={() => setFilter(id)}
-              >
-                {labels[id]}{" "}
-                <span className={id === "failed" && counts.failed ? ui.bad : undefined}>
-                  {counts[id]}
-                </span>
-              </button>
-            ))}
-          </div>
-          <div className={styles.tools}>
-            <input
-              className={`${ui.input} ${ui.compact}`}
-              type="search"
-              value={term}
-              onChange={(event) => setTerm(event.target.value)}
-              placeholder="Title, site or S01E003"
-              aria-label="Search the queue"
-            />
-            <select
-              className={`${ui.input} ${ui.compact}`}
-              value={sort}
-              onChange={(event) => setSort(event.target.value as Sort)}
-              aria-label="Sort order"
-            >
-              {(Object.keys(sorts) as Sort[]).map((id) => (
-                <option key={id} value={id}>
-                  {sorts[id]}
-                </option>
-              ))}
-            </select>
-            {admin && retry.ids.length > 0 && (
-              <button
-                type="button"
-                className={ui.button}
-                disabled={busy}
-                onClick={() => act(retry)}
-              >
-                Retry failed ({retry.ids.length})
-              </button>
-            )}
-            {admin && clear.ids.length > 0 && (
-              <button type="button" className={ui.ghost} disabled={busy} onClick={() => act(clear)}>
-                Clear {clear.action.slice(6)} ({clear.ids.length})
-              </button>
-            )}
-          </div>
-        </>
-      )}
-      {confirmation && (
-        <Confirm
-          title={`${cancelling ? "Cancel" : "Clear"} ${confirmation.ids.length} ${confirmation.ids.length === 1 ? "episode" : "episodes"}?`}
-          text={
-            cancelling
-              ? "Kura removes partial files and empty season and series folders. Finished episodes stay in your library."
-              : "These entries will disappear from the queue. Files in your library stay on disk."
-          }
-          action={cancelling ? "Stop downloads" : "Clear entries"}
-          danger
-          onClose={() => setConfirmation(null)}
-          onConfirm={() => {
-            action.mutate(confirmation);
-            setConfirmation(null);
-          }}
-        />
-      )}
-      {queue.isPending && (
-        <p className={ui.notice} role="status">
-          Loading queue…
-        </p>
-      )}
-      {queue.error && (
-        <p className={ui.error} role="alert">
-          {queue.error.message}{" "}
-          <button className={ui.button} onClick={() => queue.refetch()}>
-            Refresh
-          </button>
-        </p>
-      )}
-      {action.error && (
-        <p className={ui.error} role="alert">
-          {action.error.message} Check the queue before trying again.
-        </p>
-      )}
-      {action.data && (
-        <p role="status" className={styles.feedback}>
-          {action.data}
-        </p>
-      )}
-      {queue.isSuccess && shown.length === 0 && (
-        <div className={ui.empty}>
-          {!jobs?.length ? (
-            <>
-              <Download />
-              <h2>Your queue is empty</h2>
-              <p>Select episodes on a series page to start a download.</p>
-              <Link className={ui.primary} to="/">
-                Browse titles
-              </Link>
-            </>
-          ) : (
-            <>
-              No matching episodes.{" "}
-              <button
-                className={ui.button}
-                onClick={() => {
-                  setTerm("");
-                  setFilter("all");
-                }}
-              >
-                Reset filters
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      <ul className={ui.list}>
-        {shown.map((group) => (
-          <GroupRow
-            key={group.key}
-            group={group}
-            open={open.includes(group.key)}
-            onToggle={() =>
-              setOpen((prev) =>
-                prev.includes(group.key)
-                  ? prev.filter((key) => key !== group.key)
-                  : [...prev, group.key],
-              )
-            }
-            busy={busy}
-            admin={admin}
-            defaults={defaults}
-            act={act}
-          />
-        ))}
-      </ul>
-    </>
-  );
-}
+type Sort = keyof typeof sorts;
 
 const stateNames: Record<JobState, string> = {
   running: "Downloading",
@@ -290,22 +54,143 @@ const stateStyles: Partial<Record<JobState, string>> = {
   done: ui.ok,
 };
 
+const code = (job: Job) => episodeCode(job.episode.season, job.episode.number);
+/** Running episodes named in a title's summary; more are counted, so the line stays short. */
+const NAMED = 3;
+const isActive = (job: Job) => job.state === "queued" || job.state === "running";
+/** Running, but nothing written yet: looking up the stream, or waiting before a new try. */
 const starting = (job: Job) => job.progress === 0 && !job.bytes;
 
-/** Total progress stays compact even for very long series. */
-function EpisodeStrip({ group }: { group: Group }) {
-  const value = Math.round(group.progress * 100);
+function groupState(jobs: Job[]): GroupState {
+  if (jobs.some(isActive)) return "active";
+  if (jobs.some((job) => job.state === "failed")) return "failed";
+  if (jobs.every((job) => job.state === "cancelled")) return "cancelled";
+  return "done";
+}
+
+function group(jobs: Job[]): Group[] {
+  const groups = new Map<string, Job[]>();
+  for (const job of jobs) {
+    const key = `${job.episode.site}/${job.episode.slug}`;
+    groups.set(key, [...(groups.get(key) ?? []), job]);
+  }
+  return [...groups].map(([key, jobs]) => {
+    jobs.sort((a, b) => a.episode.season - b.episode.season || a.episode.number - b.episode.number);
+    return { key, title: jobs[0].series_title, jobs, state: groupState(jobs) };
+  });
+}
+
+/** Everyone sees the queue; only admins change it. */
+export function Queue({ admin }: { admin: boolean }) {
+  const client = useQueryClient();
+  const jobs = useQuery(jobsQuery);
+  const defaults = useQuery(statusQuery).data?.defaults;
+  const [filter, setFilter] = useState<"all" | GroupState>("all");
+  const [sort, setSort] = useState<Sort>("queue");
+  const [term, setTerm] = useState("");
+  const [open, setOpen] = useState<string[]>([]);
+  const act = useMutation({
+    mutationFn: (paths: string[]) => Promise.all(paths.map((path) => api(`/queue/${path}`, "POST"))),
+    // Shows the result also when the live event for it was missed.
+    onSettled: () => client.invalidateQueries({ queryKey: ["queue"] }),
+  });
+
+  // Cleared entries stay known to the server but are gone from this page.
+  const visible = (jobs.data ?? []).filter((job) => !job.hidden);
+  const wanted = term.trim().toLowerCase();
+  const first = (group: Group) => Math.min(...group.jobs.map((job) => job.queued_at));
+  const last = (group: Group) => Math.max(...group.jobs.map((job) => job.queued_at));
+  const firstId = (group: Group) => Math.min(...group.jobs.map((job) => job.id));
+  const shown = group(visible)
+    .filter((group) => filter === "all" || group.state === filter)
+    .filter((group) => group.title.toLowerCase().includes(wanted))
+    .sort((a, b) => {
+      if (sort === "newest") return last(b) - last(a);
+      if (sort === "oldest") return first(a) - first(b);
+      // Titles with a running download come first, then the order they were queued in.
+      const running = (group: Group) => Number(group.jobs.some((job) => job.state === "running"));
+      return running(b) - running(a) || firstId(a) - firstId(b);
+    });
+  const finished = visible.some((job) => !isActive(job));
+  const toggle = (key: string) =>
+    setOpen(open.includes(key) ? open.filter((other) => other !== key) : [...open, key]);
+
   return (
-    <span
-      className={styles.strip}
-      role="progressbar"
-      aria-label={group.title}
-      aria-valuenow={value}
-      aria-valuemin={0}
-      aria-valuemax={100}
-    >
-      <span style={{ width: `${value}%` }} />
-    </span>
+    <>
+      <Decode as="h1" text="Queue" />
+      <div className={ui.toolbar}>
+        <div className={ui.segmented} role="group" aria-label="Show">
+          {filters.map(({ id, title }) => (
+            <button
+              key={id}
+              type="button"
+              className={ui.segment}
+              aria-pressed={id === filter}
+              onClick={() => setFilter(id)}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
+        <input
+          className={`${ui.input} ${ui.compact}`}
+          type="search"
+          value={term}
+          onChange={(event) => setTerm(event.target.value)}
+          placeholder="Search the queue"
+          aria-label="Search the queue"
+        />
+        <select
+          className={`${ui.input} ${ui.compact}`}
+          value={sort}
+          onChange={(event) => setSort(event.target.value as Sort)}
+          aria-label="Sort order"
+        >
+          {(Object.keys(sorts) as Sort[]).map((key) => (
+            <option key={key} value={key}>
+              {sorts[key]}
+            </option>
+          ))}
+        </select>
+        {admin && (
+          <button
+            type="button"
+            className={ui.button}
+            disabled={!finished || act.isPending}
+            onClick={() => act.mutate(["clear"])}
+          >
+            Clear Finished
+          </button>
+        )}
+      </div>
+
+      {(jobs.error ?? act.error) && (
+        <p className={ui.error} role="alert">
+          {(jobs.error ?? act.error)?.message}
+        </p>
+      )}
+      {jobs.isSuccess && shown.length === 0 && (
+        <p className={ui.notice}>
+          {visible.length === 0
+            ? "The queue is empty. Add something from a title's page."
+            : "Nothing matches."}
+        </p>
+      )}
+      <ul className={ui.list}>
+        {shown.map((group) => (
+          <GroupRow
+            key={group.key}
+            group={group}
+            open={open.includes(group.key)}
+            onToggle={() => toggle(group.key)}
+            busy={act.isPending}
+            admin={admin}
+            defaults={defaults}
+            act={(paths) => act.mutate(paths)}
+          />
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -324,26 +209,35 @@ function GroupRow({
   busy: boolean;
   admin: boolean;
   defaults?: Defaults | null;
-  act: (command: Batch) => void;
+  act: (paths: string[]) => void;
 }) {
-  const { jobs, counts, speed } = group;
-  const { site, slug } = jobs[0].episode;
+  const { jobs } = group;
+  const done = jobs.filter((job) => job.state === "done").length;
   const running = jobs.filter((job) => job.state === "running");
-  const active = counts.running + counts.queued;
+  const waiting = jobs.filter((job) => job.state === "queued").length;
+  const failed = jobs.filter((job) => job.state === "failed");
+  const active = jobs.filter(isActive);
+  const retryable = jobs.filter((job) => job.state === "failed" || job.state === "cancelled");
+  // Finished episodes count whole, running ones by how far they are.
+  const progress = (done + running.reduce((sum, job) => sum + job.progress, 0)) / jobs.length;
+  const speed = running.reduce((sum, job) => sum + Math.max(0, job.speed ?? 0), 0);
+
+  const named = running.slice(0, NAMED).map(code).join(", ");
+  const more = running.length > NAMED ? ` +${running.length - NAMED} more` : "";
+  // A finished job holds the language it was downloaded in, a waiting one the picked one or
+  // else the default.
   const languages = [...new Set(jobs.map((job) => languageLabel(job.language, defaults)))];
   const status = [
     languages.join(", "),
     running.length > 0 &&
-      `Downloading ${running.slice(0, 3).map(code).join(", ")}${running.length > 3 ? "…" : ""}`,
-    speed > 0 && `${formatBytes(speed)}/s`,
-    counts.queued > 0 && `${counts.queued} waiting`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+      `Downloading ${named}${more}${speed > 0 ? ` · ${formatBytes(speed)}/s` : ""}`,
+    waiting > 0 && `${waiting} waiting`,
+    failed.length > 0 && `${failed.length} failed`,
+  ].filter(Boolean);
 
   return (
-    <li>
-      <div className={styles.line}>
+    <li className={styles.group}>
+      <div className={ui.row}>
         <button
           type="button"
           className={styles.toggle}
@@ -351,61 +245,54 @@ function GroupRow({
           aria-label={`${open ? "Hide" : "Show"} the episodes of ${group.title}`}
           onClick={onToggle}
         >
-          {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
-          <span className={styles.title}>{group.title}</span>
+          {open ? "▾" : "▸"}
         </button>
-        <Link
-          className={styles.link}
-          to={`/series/${site}/${encodeURIComponent(slug)}`}
-          aria-label={`Open ${group.title} on ${siteNames[site]}`}
-        >
-          {siteNames[site]} ↗
-        </Link>
-        <div className={styles.totals}>
-          <span className={counts.done === jobs.length ? ui.ok : undefined}>
-            {counts.done}/{jobs.length} done
-          </span>
-          {counts.failed > 0 && <span className={ui.bad}>{counts.failed} failed</span>}
-          {counts.cancelled > 0 && <span>{counts.cancelled} cancelled</span>}
-        </div>
-        <div className={styles.detail}>
-          {active > 0 && <EpisodeStrip group={group} />}
-          <p className={styles.summary} title={status}>
-            {status}
+        <div className={ui.grow}>
+          <button type="button" className={styles.title} onClick={onToggle}>
+            {group.title}
+          </button>
+          <p className={styles.summary} title={status.join(" · ")}>
+            <span className={done === jobs.length ? ui.ok : undefined}>
+              {done} of {jobs.length} {jobs.length === 1 ? "episode" : "episodes"} downloaded
+            </span>
+            {status.length > 0 && <span className={ui.muted}> · {status.join(" · ")}</span>}
           </p>
         </div>
-        {admin && (
-          <div className={styles.controls}>
-            {active > 0 && (
-              <button
-                className={ui.button}
-                disabled={busy}
-                onClick={() => act(batch("cancel", jobs))}
-              >
-                Cancel
-              </button>
-            )}
-            {counts.failed > 0 && (
-              <button
-                className={ui.button}
-                disabled={busy}
-                onClick={() => act(batch("retry_failed", jobs))}
-              >
-                Retry failed
-              </button>
-            )}
-            {counts.cancelled > 0 && (
-              <button
-                className={ui.button}
-                disabled={busy}
-                onClick={() => act(batch("retry_cancelled", jobs))}
-              >
-                Retry cancelled
-              </button>
-            )}
-          </div>
+        {admin && active.length > 0 && (
+          <button
+            type="button"
+            className={ui.button}
+            disabled={busy}
+            aria-label={`Cancel the remaining downloads of ${group.title}`}
+            onClick={() => act(active.map((job) => `${job.id}/cancel`))}
+          >
+            Cancel
+          </button>
+        )}
+        {admin && active.length === 0 && retryable.length > 0 && (
+          <button
+            type="button"
+            className={ui.button}
+            disabled={busy}
+            aria-label={`Retry the failed and cancelled downloads of ${group.title}`}
+            onClick={() => act(retryable.map((job) => `${job.id}/retry`))}
+          >
+            Retry
+          </button>
+        )}
+        {group.state === "active" && (
+          <span
+            className={ui.progress}
+            style={{ width: `${progress * 100}%` }}
+            role="progressbar"
+            aria-label={group.title}
+            aria-valuenow={Math.round(progress * 100)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          />
         )}
       </div>
+
       {open && (
         <ul className={styles.episodes}>
           {jobs.map((job) => (
@@ -438,7 +325,7 @@ function GroupRow({
                   className={ui.ghost}
                   disabled={busy}
                   aria-label={`Cancel ${group.title} ${code(job)}`}
-                  onClick={() => act(batch("cancel", [job]))}
+                  onClick={() => act([`${job.id}/cancel`])}
                 >
                   Cancel
                 </button>
@@ -449,9 +336,7 @@ function GroupRow({
                   className={ui.ghost}
                   disabled={busy}
                   aria-label={`Retry ${group.title} ${code(job)}`}
-                  onClick={() =>
-                    act(batch(job.state === "failed" ? "retry_failed" : "retry_cancelled", [job]))
-                  }
+                  onClick={() => act([`${job.id}/retry`])}
                 >
                   Retry
                 </button>

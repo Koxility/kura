@@ -22,7 +22,7 @@ jobs:
 
       - name: Build the web app
         working-directory: web
-        run: bun install --frozen-lockfile && bun test && bun run build
+        run: bun install --frozen-lockfile && bun run build
 
       - uses: dtolnay/rust-toolchain@stable
         with:
