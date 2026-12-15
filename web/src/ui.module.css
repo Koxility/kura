@@ -60,7 +60,8 @@
   transition:
     background var(--fast),
     border-color var(--fast),
-    opacity var(--fast);
+    opacity var(--fast),
+    transform 160ms var(--ease);
 }
 
 .button:hover,
@@ -68,14 +69,39 @@
   background: var(--hover);
 }
 
+/* The main action: a light sweeps across it on hover, and it presses in when clicked. */
 .primary {
+  position: relative;
+  overflow: hidden;
   border-color: var(--accent);
-  background: var(--accent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 88%, #fff), var(--accent));
   color: var(--on-accent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 35%),
+    0 8px 24px -10px var(--glow);
 }
 
-.primary:hover {
-  filter: brightness(1.09);
+.primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 45%) 50%, transparent 65%);
+  transform: translateX(-120%);
+  pointer-events: none;
+}
+
+.primary:enabled:hover::after {
+  transform: translateX(120%);
+  transition: transform 700ms var(--ease);
+}
+
+.primary:enabled:active,
+.button:enabled:active {
+  transform: scale(0.97);
+}
+
+.primary:disabled {
+  box-shadow: none;
 }
 
 .ghost {
@@ -149,7 +175,9 @@
   background: var(--surface);
   color: var(--text);
   font: 400 var(--size-m) / 1.4 var(--font);
-  transition: border-color var(--fast);
+  transition:
+    border-color var(--fast),
+    box-shadow 220ms var(--ease);
 }
 
 .input:hover {
@@ -158,6 +186,8 @@
 
 .input:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
+  outline: none;
 }
 
 .input::placeholder {
@@ -237,6 +267,55 @@
 .card {
   display: block;
   border-radius: var(--radius-cover);
+  perspective: 700px;
+}
+
+/* A cover leans towards the pointer, lifts, and a glare follows the pointer across it. */
+.lift {
+  position: relative;
+  display: block;
+  border-radius: var(--radius-cover);
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateZ(0);
+  transform-style: preserve-3d;
+  transition:
+    transform 500ms var(--ease),
+    box-shadow 400ms var(--ease);
+}
+
+.lift::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(
+      circle at var(--gx, 50%) var(--gy, 0%),
+      rgb(255 255 255 / 28%),
+      transparent 45%
+    ),
+    repeating-linear-gradient(0deg, rgb(0 0 0 / 16%) 0 1px, transparent 1px 3px);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%);
+  opacity: 0;
+  mix-blend-mode: overlay;
+  transition: opacity 300ms var(--ease);
+  pointer-events: none;
+}
+
+.card:hover .lift {
+  transition:
+    transform 120ms linear,
+    box-shadow 400ms var(--ease);
+  box-shadow:
+    0 22px 40px -18px rgb(0 0 0 / 90%),
+    0 0 40px -14px var(--glow);
+}
+
+.card:hover .lift::after {
+  opacity: 1;
+}
+
+.card:focus-visible .lift {
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .cover {
@@ -253,8 +332,22 @@
   transition: opacity var(--fast);
 }
 
-.card:hover .cover {
-  opacity: 0.8;
+/* While titles load: covers shimmer in a wave from left to right. */
+.skeleton {
+  list-style: none;
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 5%) 50%, transparent 70%)
+    var(--surface);
+  background-size: 300% 100%;
+  animation: shimmer 1.6s var(--ease) infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
 }
 
 .cardTitle {

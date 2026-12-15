@@ -4,6 +4,8 @@ import { Brand } from "../Navigation";
 import { api } from "../api";
 import ui from "../ui.module.css";
 import styles from "./Auth.module.css";
+import { AsciiField } from "../fx/AsciiField";
+import { Decode } from "../fx/Decode";
 
 /** First-run setup or login; both take a name and a password. With a mail server set up, the
  *  login also offers a reset link for a forgotten password. */
@@ -41,9 +43,12 @@ function Login({
 
   return (
     <main className={styles.page}>
+      <div className={styles.art}>
+        <AsciiField size={11} />
+      </div>
       <form className={styles.form} onSubmit={onSubmit}>
         <Brand />
-        <h1>{setup ? "Set up Kura" : "Welcome back"}</h1>
+        <Decode as="h1" text={setup ? "Set up Kura" : "Welcome back"} />
         <p className={ui.lead}>
           {setup
             ? "Create the admin account. It manages settings and other users."
@@ -125,9 +130,12 @@ function Forgot({ onBack }: { onBack: () => void }) {
 
   return (
     <main className={styles.page}>
+      <div className={styles.art}>
+        <AsciiField size={11} />
+      </div>
       <form className={styles.form} onSubmit={onSubmit}>
         <Brand />
-        <h1>Reset password</h1>
+        <Decode as="h1" text="Reset password" />
         {ask.isSuccess ? (
           <p className={styles.sent} role="status">
             {ask.data.message}

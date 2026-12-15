@@ -27,6 +27,7 @@ import {
   type Sort,
 } from "../queue/model";
 import ui from "../ui.module.css";
+import { AsciiBar, Decode } from "../fx/Decode";
 import styles from "./Queue.module.css";
 
 const labels = {
@@ -106,7 +107,7 @@ export function Queue({ admin }: { admin: boolean }) {
   return (
     <>
       <header className={styles.header}>
-        <h1>Queue</h1>
+        <Decode as="h1" text="Queue" />
         {admin && queue.data && (
           <button
             type="button"
@@ -418,6 +419,7 @@ function GroupRow({
                   <p className={`${ui.muted} ${ui.small}`}>{job.error}</p>
                 )}
               </div>
+              {job.state === "running" && !starting(job) && <AsciiBar value={job.progress} />}
               {job.state === "running" && (
                 <span className={`${ui.mono} ${ui.muted} ${styles.stats}`}>
                   {starting(job)

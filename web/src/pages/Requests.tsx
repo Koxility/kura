@@ -17,6 +17,7 @@ import {
   statusQuery,
 } from "../api";
 import { Modal } from "../Modal";
+import { Decode } from "../fx/Decode";
 import ui from "../ui.module.css";
 
 const stateNames: Record<RequestState, string> = {
@@ -62,7 +63,7 @@ export function Requests({ admin }: { admin: boolean }) {
 
   return (
     <>
-      <h1>Requests</h1>
+      <Decode as="h1" text="Requests" />
       <p className={ui.subtitle}>
         {admin
           ? "Accepted requests go to the queue, into the site's default library."

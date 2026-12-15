@@ -131,8 +131,16 @@
 .strip > span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--accent));
+  background-size: 200% 100%;
+  box-shadow: 0 0 10px var(--glow);
   transition: width 300ms linear;
+  animation: strip-flow 2.4s linear infinite;
+}
+@keyframes strip-flow {
+  to {
+    background-position: -200% 0;
+  }
 }
 .summary {
   margin: 4px 0 0;

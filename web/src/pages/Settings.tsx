@@ -31,6 +31,7 @@ import {
 import { Confirm, Modal } from "../Modal";
 import { pieceFromLink, pieceTitle } from "../pieces";
 import ui from "../ui.module.css";
+import { Decode } from "../fx/Decode";
 import styles from "./Settings.module.css";
 
 type Part = { id: string; title: string };
@@ -73,7 +74,7 @@ export function SettingsPage({ user }: { user: User }) {
 
   return (
     <>
-      <h1>Settings</h1>
+      <Decode as="h1" text="Settings" />
       <div className={styles.layout}>
         <nav className={styles.sections} aria-label="Settings sections">
           {shown.map((entry) => (

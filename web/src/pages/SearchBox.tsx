@@ -1,5 +1,6 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   useEffect,
@@ -10,10 +11,11 @@ import {
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api, type Series, type SeriesSummary, type Site, siteNames } from "../api";
-import { Search } from "lucide-react";
+import { CornerDownLeft, Search } from "lucide-react";
 import { Check } from "../Check";
+import { Decode } from "../fx/Decode";
+import { prefersReducedMotion } from "../fx/noise";
 import { highlight, prepare, suggest } from "../suggest";
-import ui from "../ui.module.css";
 import styles from "./SearchBox.module.css";
 
 /** Suggestions shown at once. */
@@ -47,7 +49,7 @@ function catalogQuery(site: Site) {
   };
 }
 
-function seriesQuery(site: Site, slug: string) {
+export function seriesQuery(site: Site, slug: string) {
   const path = `/series/${site}/${slug}`;
   return {
     queryKey: ["series", site, slug],
@@ -62,11 +64,14 @@ export function SearchBox({
   site,
   term,
   onSearch,
+  hints = [],
 }: {
   site: Site;
   /** The search shown now; the field starts with it. */
   term: string;
   onSearch: (term: string) => void;
+  /** Titles the empty field types out, one after another, as ideas. */
+  hints?: string[];
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -84,6 +89,20 @@ export function SearchBox({
   const found = useMemo(() => suggest(entries, typed, SUGGESTIONS), [entries, typed]);
   const shown = open && typed !== "";
   const allRow = found.length;
+  const hint = useTypewriter(draft === "" ? hints : []);
+  // The title the panel shows on the left: the picked row, else the first one.
+  const focus = found[active >= 0 && active < allRow ? active : 0]?.series;
+  const [previewSlug, setPreviewSlug] = useState<string>();
+  useEffect(() => {
+    if (!shown || !focus) return;
+    const wait = setTimeout(() => setPreviewSlug(focus.slug), PAGE_AFTER_MS);
+    return () => clearTimeout(wait);
+  }, [shown, focus]);
+  const preview = useQuery({
+    ...seriesQuery(site, previewSlug ?? ""),
+    enabled: shown && previewSlug !== undefined && previewSlug === focus?.slug,
+  });
+  const covers = shown ? knownCovers(client) : new Map<string, string>();
   const optionId = (index: number) => `${listId}-${index}`;
 
   // Loads the full results once typing pauses; a later keystroke cancels it.
@@ -141,47 +160,86 @@ export function SearchBox({
     }
   }
 
+  const focusCover =
+    focus &&
+    ((preview.data?.summary.slug === focus.slug && preview.data.summary.cover_url) ||
+      covers.get(focus.slug));
+  const focusStory = preview.data?.summary.slug === focus?.slug ? preview.data?.description : "";
+
   return (
-    <form role="search" className={styles.search} onSubmit={submit}>
-      <div className={styles.field}>
-        <button className={styles.submit} aria-label="Search">
-          <Search size={18} />
-        </button>
-        {!draft && <kbd>/</kbd>}
-        <input
-          autoFocus={!!location.state?.search}
-          className={ui.input}
-          name="q"
-          type="search"
-          value={draft}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={`Search ${siteNames[site]}`}
-          aria-label={`Search ${siteNames[site]}`}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={shown}
-          aria-controls={listId}
-          aria-activedescendant={shown && active >= 0 ? optionId(active) : undefined}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            setOpen(true);
-            setActive(-1);
-          }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
-          onKeyDown={onKeyDown}
-        />
-        <div
-          id={listId}
-          role="listbox"
-          aria-label="Suggestions"
-          className={styles.list}
-          hidden={!shown}
-          // Keeps the focus in the field, so a click on a row is not lost to its blur.
-          onMouseDown={(event) => event.preventDefault()}
-        >
+    <form role="search" className={styles.search} onSubmit={submit} data-open={shown}>
+      <div className={styles.ring}>
+        <div className={styles.field}>
+          <button className={styles.submit} aria-label="Search">
+            <Search size={18} />
+          </button>
+          {!draft && hint && (
+            <span className={styles.hint} aria-hidden="true">
+              {hint}
+              <i className={styles.caret} />
+            </span>
+          )}
+          {!draft && <kbd>/</kbd>}
+          <input
+            autoFocus={!!location.state?.search}
+            className={styles.input}
+            name="q"
+            type="search"
+            value={draft}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={hints.length ? "" : `Search ${siteNames[site]}`}
+            aria-label={`Search ${siteNames[site]}`}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={shown}
+            aria-controls={listId}
+            aria-activedescendant={shown && active >= 0 ? optionId(active) : undefined}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setOpen(true);
+              setActive(-1);
+            }}
+            onFocus={() => setOpen(true)}
+            onBlur={() => setOpen(false)}
+            onKeyDown={onKeyDown}
+          />
+          {shown && catalog.isFetching && <span className={styles.scan} aria-hidden="true" />}
+        </div>
+      </div>
+      <div
+        className={styles.panel}
+        hidden={!shown}
+        // Keeps the focus in the field, so a click on a row is not lost to its blur.
+        onMouseDown={(event) => event.preventDefault()}
+      >
+        {focus && (
+          <Link
+            to={`/series/${focus.site}/${focus.slug}`}
+            className={styles.preview}
+            tabIndex={-1}
+            aria-hidden="true"
+            onClick={() => setOpen(false)}
+          >
+            <span className={styles.frame} key={focus.slug + (focusCover ? "+" : "")}>
+              {focusCover ? (
+                <img src={focusCover} alt="" referrerPolicy="no-referrer" />
+              ) : (
+                <span className={styles.blank}>{focus.title.charAt(0)}</span>
+              )}
+            </span>
+            <Decode as="span" className={styles.previewTitle} text={focus.title} duration={420} />
+            <span className={styles.previewStory}>
+              {focusStory || (preview.isFetching ? "Reading the page…" : "")}
+            </span>
+            <span className={styles.previewKey}>
+              <CornerDownLeft size={13} /> to open
+            </span>
+          </Link>
+        )}
+        <div id={listId} role="listbox" aria-label="Suggestions" className={styles.list}>
           {found.map(({ series, alias }, index) => {
+            const cover = covers.get(series.slug);
             return (
               <Link
                 key={series.slug}
@@ -190,13 +248,24 @@ export function SearchBox({
                 aria-selected={index === active}
                 tabIndex={-1}
                 className={styles.option}
+                style={{ "--i": index } as CSSProperties}
                 to={`/series/${series.site}/${series.slug}`}
                 onClick={() => setOpen(false)}
                 onPointerEnter={() => pick(index)}
               >
-                <span className={styles.initial} aria-hidden="true">
-                  {series.title.charAt(0)}
-                </span>
+                {cover ? (
+                  <img
+                    className={styles.thumb}
+                    src={cover}
+                    alt=""
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <span className={styles.initial} aria-hidden="true">
+                    {series.title.charAt(0)}
+                  </span>
+                )}
                 <span className={styles.names}>
                   <span className={styles.title}>
                     <Marked text={series.title} typed={typed} />
@@ -230,7 +299,7 @@ export function SearchBox({
             onPointerEnter={() => pick(allRow)}
           >
             <span className={styles.allIcon} aria-hidden="true">
-              ⏎
+              <CornerDownLeft size={15} />
             </span>
             <span className={styles.title}>
               All results for “<strong>{typed}</strong>”
@@ -243,6 +312,73 @@ export function SearchBox({
       </div>
     </form>
   );
+}
+
+/** Covers Kura already has from lists and title pages it loaded, by slug. The full list of a
+ *  site carries none, so suggestions borrow them from what the person has seen. */
+function knownCovers(client: QueryClient): Map<string, string> {
+  const covers = new Map<string, string>();
+  const take = (item: unknown) => {
+    if (!item || typeof item !== "object") return;
+    const summary = "summary" in item ? (item as Series).summary : (item as SeriesSummary);
+    if (summary?.slug && summary.cover_url) covers.set(summary.slug, summary.cover_url);
+  };
+  for (const query of client.getQueryCache().getAll()) {
+    const data = query.state.data as unknown;
+    if (Array.isArray(data)) data.forEach(take);
+    else if (data && typeof data === "object" && "pages" in data) {
+      for (const page of (data as { pages: unknown[] }).pages)
+        if (Array.isArray(page)) page.forEach(take);
+    } else take(data);
+  }
+  return covers;
+}
+
+/** Types the given titles out one after another, waits, deletes them, and goes on. */
+function useTypewriter(words: string[]): string {
+  const [text, setText] = useState("");
+  const key = words.join("\n");
+  useEffect(() => {
+    const list = key ? key.split("\n") : [];
+    if (!list.length) {
+      setText("");
+      return;
+    }
+    if (prefersReducedMotion()) {
+      setText(list[0]);
+      return;
+    }
+    let word = 0;
+    let length = 0;
+    let deleting = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const current = list[word % list.length];
+      if (!deleting) {
+        length++;
+        setText(current.slice(0, length));
+        if (length >= current.length) {
+          deleting = true;
+          timer = setTimeout(tick, 2200);
+          return;
+        }
+        timer = setTimeout(tick, 45 + Math.random() * 70);
+      } else {
+        length--;
+        setText(current.slice(0, length));
+        if (length <= 0) {
+          deleting = false;
+          word++;
+          timer = setTimeout(tick, 380);
+          return;
+        }
+        timer = setTimeout(tick, 22);
+      }
+    };
+    timer = setTimeout(tick, 900);
+    return () => clearTimeout(timer);
+  }, [key]);
+  return text;
 }
 
 /** `text` with the part that was typed in bold. */

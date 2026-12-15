@@ -1,104 +1,450 @@
+@property --angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
 .search {
   position: relative;
   flex: 1;
   min-width: 0;
 }
+
+/* A one-pixel ring around the field. Resting: a hairline. Focused: a light runs round it,
+   violet into cyan, and a soft glow spreads under it. */
+.ring {
+  position: relative;
+  padding: 1px;
+  border-radius: 14px;
+  background: var(--line);
+  transition:
+    box-shadow 320ms var(--ease),
+    transform 320ms var(--ease);
+}
+
+.ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--angle),
+    transparent 0deg,
+    var(--accent) 70deg,
+    var(--accent-2) 120deg,
+    transparent 190deg,
+    transparent 360deg
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 320ms var(--ease);
+  animation: orbit 3.2s linear infinite paused;
+}
+
+.search:hover .ring {
+  background: color-mix(in srgb, var(--text-3) 55%, var(--line));
+}
+
+.search:focus-within .ring {
+  background: color-mix(in srgb, var(--accent) 30%, var(--line));
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent),
+    0 18px 60px -18px var(--glow);
+}
+
+.search:focus-within .ring::before {
+  opacity: 1;
+  animation-play-state: running;
+}
+
+@keyframes orbit {
+  to {
+    --angle: 360deg;
+  }
+}
+
 .field {
   position: relative;
+  overflow: hidden;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
-.field input {
-  padding-left: 42px;
-  padding-right: 34px;
-  height: 46px;
-  font-size: 14px;
+
+.input {
+  display: block;
+  width: 100%;
+  height: 54px;
+  padding: 0 44px 0 50px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: 450 16px / 1 var(--font);
+  letter-spacing: -0.01em;
 }
+
+.input::placeholder {
+  color: var(--text-3);
+}
+
+.input::-webkit-search-cancel-button {
+  filter: grayscale(1) brightness(1.6);
+  cursor: pointer;
+}
+
+.input:focus-visible {
+  outline: 0;
+}
+
 .submit,
 .field kbd {
   position: absolute;
-  inset: 0 auto 0 0;
+  z-index: 1;
+  inset: 0 auto 0 4px;
   display: grid;
   place-items: center;
-  width: 42px;
+  width: 46px;
   color: var(--text-2);
   background: none;
   border: none;
   cursor: pointer;
+  transition:
+    color var(--fast),
+    transform 300ms var(--spring);
 }
-.field kbd {
-  inset: 50% 12px auto auto;
-  transform: translateY(-50%);
-  border: 1px solid #444854;
-  border-radius: 5px;
-  width: 21px;
-  height: 22px;
-  font: 13px var(--font-mono);
-  pointer-events: none;
+
+.search:focus-within .submit {
+  color: var(--accent);
+  transform: rotate(-12deg) scale(1.08);
 }
+
 .submit:hover {
   color: var(--accent);
 }
+
+.field kbd {
+  inset: 50% 14px auto auto;
+  transform: translateY(-50%);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  color: var(--text-3);
+  font: 13px var(--font-mono);
+  pointer-events: none;
+}
+
+/* A title typed out as an idea while the field is empty. */
+.hint {
+  position: absolute;
+  inset: 0 50px 0 50px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  color: var(--text-3);
+  font: 450 16px / 1 var(--font);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.hint::before {
+  content: "Try ";
+  white-space: pre;
+  color: color-mix(in srgb, var(--text-3) 70%, transparent);
+}
+
+.caret {
+  display: inline-block;
+  width: 8px;
+  height: 18px;
+  margin-left: 2px;
+  background: var(--accent);
+  animation: blink 1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* While titles load: a light runs along the bottom edge. */
+.scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent-2), var(--accent), transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: scan 900ms linear infinite;
+}
+
+@keyframes scan {
+  from {
+    background-position: -40% 0;
+  }
+  to {
+    background-position: 140% 0;
+  }
+}
+
 @media (max-width: 800px) {
   .field kbd {
     display: none;
   }
-  .field input {
-    font-size: 16px;
-    padding-right: 10px;
+  .input {
+    height: 50px;
+    padding-right: 12px;
   }
 }
-.list {
+
+/* Suggestions: the picked title large on the left, the list on the right. */
+.panel {
   position: absolute;
-  z-index: 20;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
-  overflow-y: auto;
-  max-height: min(460px, 65dvh);
-  padding: 4px;
+  z-index: 30;
+  top: calc(100% + 10px);
+  left: 50%;
+  width: max(100%, min(780px, 100vw - 32px));
+  translate: -50% 0;
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  box-shadow:
+    0 30px 80px -20px rgb(0 0 0 / 70%),
+    0 0 0 1px rgb(255 255 255 / 2%) inset;
+  transform-origin: top center;
+  animation: panel-in 260ms var(--ease) both;
+  text-align: left;
 }
 
-.list[hidden] {
+.panel[hidden] {
   display: none;
 }
 
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+}
+
+.preview {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-right: 1px solid var(--line);
+  background: radial-gradient(
+    120% 70% at 50% 0%,
+    color-mix(in srgb, var(--accent) 12%, transparent),
+    transparent 70%
+  );
+  min-width: 0;
+}
+
+.frame {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  background: var(--hover);
+  box-shadow: 0 14px 40px -12px rgb(0 0 0 / 80%);
+  animation: frame-in 520ms var(--ease) both;
+}
+
+.frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: develop 700ms var(--ease) both;
+}
+
+/* A scan line runs down over a new cover as it develops out of the dark. */
+.frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      180deg,
+      transparent 0%,
+      color-mix(in srgb, var(--accent-2) 55%, transparent) 49%,
+      #fff 50%,
+      transparent 52%
+    ),
+    repeating-linear-gradient(0deg, rgb(0 0 0 / 22%) 0 1px, transparent 1px 3px);
+  background-size:
+    100% 300%,
+    100% 100%;
+  background-repeat: no-repeat, repeat;
+  mix-blend-mode: screen;
+  animation: sweep 700ms var(--ease) both;
+  pointer-events: none;
+}
+
+@keyframes frame-in {
+  from {
+    transform: scale(0.96);
+  }
+}
+
+@keyframes develop {
+  from {
+    filter: brightness(2.2) contrast(0.6) saturate(0) blur(6px);
+    clip-path: inset(0 0 100% 0);
+  }
+  60% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes sweep {
+  from {
+    background-position:
+      0 100%,
+      0 0;
+    opacity: 1;
+  }
+  to {
+    background-position:
+      0 0%,
+      0 0;
+    opacity: 0.25;
+  }
+}
+
+.blank {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--text-3);
+  font: 600 64px / 1 var(--font-mono);
+}
+
+.previewTitle {
+  margin-top: 4px;
+  color: var(--text);
+  font: 600 15px / 1.25 var(--font);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.previewStory {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  color: var(--text-3);
+  font-size: var(--size-xs);
+  line-height: 1.5;
+}
+
+.previewKey {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  color: var(--text-3);
+  font: 12px var(--font-mono);
+}
+
+.list {
+  overflow-y: auto;
+  max-height: min(470px, 65dvh);
+  padding: 6px;
+}
+
 .option {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: 10px;
   background: transparent;
   color: var(--text);
   font: 400 var(--size-m) / 1.35 var(--font);
   text-align: left;
   cursor: pointer;
+  animation: row-in 320ms var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 24ms);
+  transition:
+    background var(--fast),
+    padding 200ms var(--ease);
 }
 
-/* Hovered and picked by the keyboard look the same: one row is picked at a time. */
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+    filter: blur(3px);
+  }
+}
+
+/* Hovered and picked by the keyboard look the same: one row is picked at a time. A bar of
+   light marks it on the left, and the row leans in. */
 .option[aria-selected="true"] {
+  padding-left: 16px;
+  background: var(--hover);
+}
+
+.option::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  width: 3px;
+  height: 0;
+  border-radius: 3px;
+  background: linear-gradient(var(--accent-2), var(--accent));
+  transform: translateY(-50%);
+  transition: height 220ms var(--spring);
+}
+
+.option[aria-selected="true"]::before {
+  height: 60%;
+}
+
+.thumb,
+.initial {
+  flex: none;
+  width: 30px;
+  height: 44px;
+  border-radius: 5px;
+}
+
+.thumb {
+  object-fit: cover;
   background: var(--hover);
 }
 
 .initial {
   display: grid;
-  flex: none;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-cover);
-  background: var(--hover);
-  color: var(--text-2);
-  font: 600 var(--size-s) / 1 var(--font);
-}
-
-.option[aria-selected="true"] .initial {
-  background: var(--line);
+  background:
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 3%) 0 1px, transparent 1px 4px), var(--hover);
+  color: var(--text-3);
+  font: 600 var(--size-s) / 1 var(--font-mono);
 }
 
 .names {
@@ -120,11 +466,15 @@
   font-size: var(--size-xs);
 }
 
-/* What was typed: brighter, not coloured, so the accent keeps meaning "picked". */
+/* What was typed: brighter and underlined in light, so the accent keeps meaning "picked". */
 .match {
   background: none;
   color: var(--text);
   font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
 }
 
 .option .title {
@@ -137,9 +487,17 @@
 
 .all {
   margin-top: 4px;
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 calc(var(--radius) - 2px) calc(var(--radius) - 2px);
   font-size: var(--size-s);
+}
+
+.all::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 10px;
+  right: 10px;
+  height: 1px;
+  background: var(--line);
 }
 
 .all strong {
@@ -151,13 +509,12 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 28px;
+  width: 30px;
   color: var(--text-3);
-  font-family: var(--font-mono);
 }
 
 .status {
-  padding: 10px;
+  padding: 12px 10px;
   color: var(--text-3);
   font-size: var(--size-s);
 }
@@ -170,4 +527,14 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .panel {
+    width: 100%;
+    grid-template-columns: 1fr;
+  }
+  .preview {
+    display: none;
+  }
 }

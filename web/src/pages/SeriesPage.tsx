@@ -29,6 +29,7 @@ import { ArrowLeft, ChevronDown, ChevronRight } from "lucide-react";
 import { SaveButton } from "../saved";
 import { Cover } from "./SeriesGrid";
 import { Check } from "../Check";
+import { Decode, Spinner } from "../fx/Decode";
 import ui from "../ui.module.css";
 import styles from "./SeriesPage.module.css";
 
@@ -159,7 +160,7 @@ function Title({ site, slug }: { site: string; slug: string }) {
     onSettled: () => client.invalidateQueries({ queryKey: ["settings"] }),
   });
 
-  if (series.isPending) return <p className={ui.notice}>Loading…</p>;
+  if (series.isPending) return <Spinner label="Reading the title page" />;
   if (series.isError) {
     return (
       <p className={ui.error} role="alert">
@@ -212,6 +213,11 @@ function Title({ site, slug }: { site: string; slug: string }) {
           </button>
           <SaveButton item={summary} />
         </div>
+        {summary.cover_url && (
+          <div className={styles.backdrop} aria-hidden="true">
+            <img src={summary.cover_url} alt="" referrerPolicy="no-referrer" />
+          </div>
+        )}
         <header className={styles.header}>
           <div className={styles.cover}>
             <Cover item={summary} />
@@ -233,7 +239,7 @@ function Title({ site, slug }: { site: string; slug: string }) {
                 </>
               )}
             </div>
-            <h1>{summary.title}</h1>
+            <Decode as="h1" text={summary.title} duration={900} />
           </div>
           {description && (
             <div className={styles.story}>

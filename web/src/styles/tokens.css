@@ -1,14 +1,17 @@
 :root {
-  --bg: #0b0b0c;
-  --surface: #151516;
-  --hover: #202022;
-  --line: #29292c;
+  --bg: #09090c;
+  --surface: #121217;
+  --hover: #1d1d25;
+  --line: #26262e;
   --text: #f6f6f7;
   --text-2: #acacb3;
   --text-3: #909097;
   --accent: #a898ff;
   --on-accent: #0b0b0c;
   --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--bg));
+  /* Only inside Kura's signature moments: the ASCII kanji, the search ring, live progress. */
+  --accent-2: #7fe3ff;
+  --glow: color-mix(in srgb, var(--accent) 38%, transparent);
 
   /* Under buttons, chips and switches: transparent, and the page colour while the ASCII
    * background runs with the "halo" look, so controls stand clear of the picture. */
@@ -32,6 +35,8 @@
   --radius: 8px;
   --radius-cover: 7px;
   --fast: 140ms ease-out;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   --content: 1280px;
 }

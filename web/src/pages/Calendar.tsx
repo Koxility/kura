@@ -4,6 +4,7 @@ import { api, type CalendarDay, type CalendarEntry, type Language, statusQuery }
 import { Cover } from "./SeriesGrid";
 import { Flag } from "../Flag";
 import ui from "../ui.module.css";
+import { Decode } from "../fx/Decode";
 import styles from "./Calendar.module.css";
 
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -28,19 +29,17 @@ export function CalendarPage() {
 
   /** The sticky weekday strip jumps to the corresponding release list. */
   function jump(weekday: number) {
-    document
-      .getElementById(`day-${weekday}`)
-      ?.scrollIntoView({
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "instant"
-          : "smooth",
-        block: "start",
-      });
+    document.getElementById(`day-${weekday}`)?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+      block: "start",
+    });
   }
 
   return (
     <>
-      <h1>Calendar</h1>
+      <Decode as="h1" text="Calendar" />
       <p className={ui.subtitle}>AniWorld releases · Estimated times in Berlin</p>
       {status.isSuccess && !enabled && (
         <p className={ui.notice}>AniWorld is switched off, and only AniWorld has a calendar.</p>

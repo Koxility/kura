@@ -1,16 +1,78 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Menu, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type PointerEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from "react-router";
 import { jobsQuery, requestsQuery, type Status } from "./api";
 import styles from "./App.module.css";
+import { Decode } from "./fx/Decode";
+import { KuraMark } from "./fx/KuraMark";
 
+/** The 蔵 mark and the wordmark; the word decodes again on hover. */
 export function Brand() {
+  const [hovers, setHovers] = useState(0);
   return (
-    <Link to="/" className={styles.brand}>
-      Kura
+    <Link
+      to="/"
+      className={styles.brand}
+      aria-label="Kura"
+      onPointerEnter={() => setHovers((count) => count + 1)}
+    >
+      <KuraMark size={26} className={styles.mark} />
+      <Decode text="Kura" replay={hovers} duration={420} />
     </Link>
   );
+}
+
+/** A bar under the current page's link that slides to the next one, and a soft pill that
+ *  follows the pointer across the links. */
+function useIndicator(nav: RefObject<HTMLElement | null>, deps: unknown[]) {
+  const [style, setStyle] = useState<CSSProperties>({});
+  useLayoutEffect(() => {
+    const element = nav.current;
+    if (!element) return;
+    const place = () => {
+      const current = element.querySelector<HTMLElement>("a[aria-current]");
+      setStyle(
+        (previous) =>
+          ({
+            ...previous,
+            "--bar-x": current ? `${current.offsetLeft}px` : "0px",
+            "--bar-w": current ? `${current.offsetWidth}px` : "0px",
+            "--bar-o": current ? 1 : 0,
+          }) as CSSProperties,
+      );
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, deps);
+  const hover = (event: PointerEvent<HTMLElement>) => {
+    const link = (event.target as HTMLElement).closest("a");
+    setStyle(
+      (previous) =>
+        ({
+          ...previous,
+          ...(link
+            ? {
+                "--pill-x": `${link.offsetLeft}px`,
+                "--pill-w": `${link.offsetWidth}px`,
+                "--pill-o": 1,
+              }
+            : { "--pill-o": 0 }),
+        }) as CSSProperties,
+    );
+  };
+  const leave = () => setStyle((previous) => ({ ...previous, "--pill-o": 0 }) as CSSProperties);
+  return { style, hover, leave };
 }
 
 const pages = [
@@ -45,6 +107,7 @@ export function Navigation({ status, logout }: { status: Status; logout: () => v
   const header = useRef<HTMLElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const account = useRef<HTMLDetailsElement>(null);
+  const nav = useRef<HTMLElement>(null);
   const current = pathname.startsWith("/series/") ? pathname.split("/")[2] : params.get("site");
   const [lastSite, setLastSite] = useState(current);
   const site =
@@ -54,6 +117,7 @@ export function Navigation({ status, logout }: { status: Status; logout: () => v
   useEffect(() => {
     if (site) setLastSite(site);
   }, [site]);
+  const indicator = useIndicator(nav, [pathname, admin, open, active]);
   useEffect(() => {
     setExpanded(false);
     if (account.current) account.current.open = false;
@@ -118,7 +182,16 @@ export function Navigation({ status, logout }: { status: Status; logout: () => v
         >
           {expanded ? <X size={21} /> : <Menu size={21} />}
         </button>
-        <nav className={styles.links} id="primary" aria-label="Main" data-expanded={expanded}>
+        <nav
+          ref={nav}
+          className={styles.links}
+          id="primary"
+          aria-label="Main"
+          data-expanded={expanded}
+          style={indicator.style}
+          onPointerOver={indicator.hover}
+          onPointerLeave={indicator.leave}
+        >
           {pages
             .filter((page) => admin || !page.admin)
             .map(({ path, title }) => {
@@ -126,7 +199,11 @@ export function Navigation({ status, logout }: { status: Status; logout: () => v
               return (
                 <NavLink key={path} to={path === "/" ? home : path}>
                   {title}
-                  {!!count && <span className={styles.count}>{count}</span>}
+                  {!!count && (
+                    <span className={styles.count} data-live={path === "/queue"}>
+                      {count}
+                    </span>
+                  )}
                 </NavLink>
               );
             })}

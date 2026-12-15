@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   api,
@@ -17,6 +17,8 @@ import { SearchBox, searchQuery } from "./SearchBox";
 import { Modal } from "../Modal";
 import { ArrowLeft, Shuffle, SlidersHorizontal } from "lucide-react";
 import { Shelf, SeriesGrid } from "./SeriesGrid";
+import { AsciiField } from "../fx/AsciiField";
+import { Decode } from "../fx/Decode";
 
 export function Home() {
   const [picker, setPicker] = useState(false);
@@ -69,39 +71,61 @@ export function Home() {
       </p>
     );
   const browse = (
-    <button className={ui.button} onClick={() => setPicker(true)}>
+    <button className={ui.button} aria-label="Genres" onClick={() => setPicker(true)}>
       <SlidersHorizontal size={17} />
-      Genres
+      <span className={styles.label}>Genres</span>
     </button>
   );
+  const hints = (popular.data ?? latest.data ?? []).slice(0, 8).map((series) => series.title);
+  const compact = Boolean(term || genre);
   return (
     <>
-      <div className={styles.explore}>
-        <div className={styles.sources} role="group" aria-label="Site">
-          {enabled.map((option) => (
+      <section className={styles.hero} data-compact={compact}>
+        <AsciiField className={styles.ascii} pulse={site} size={10} />
+        <div className={styles.explore}>
+          <div
+            className={styles.sources}
+            role="group"
+            aria-label="Site"
+            style={
+              {
+                "--count": enabled.length,
+                "--index": enabled.indexOf(site),
+              } as CSSProperties
+            }
+          >
+            {enabled.map((option) => (
+              <button
+                key={option}
+                aria-pressed={option === site}
+                onClick={() => setParams(term ? { site: option, q: term } : { site: option })}
+              >
+                {siteNames[option]}
+              </button>
+            ))}
+          </div>
+          <SearchBox
+            key={site + "/" + term}
+            site={site}
+            term={term}
+            hints={hints}
+            onSearch={(q) => setParams(q ? { site, q } : { site })}
+          />
+          <div className={styles.actions}>
+            {browse}
             <button
-              key={option}
-              aria-pressed={option === site}
-              onClick={() => setParams(term ? { site: option, q: term } : { site: option })}
+              className={ui.button}
+              disabled={random.isPending}
+              data-rolling={random.isPending}
+              aria-label="Random title"
+              onClick={() => random.mutate()}
             >
-              {siteNames[option]}
+              <Shuffle size={17} />
+              <span className={styles.label}>{random.isPending ? "Rolling…" : "Random"}</span>
             </button>
-          ))}
+          </div>
         </div>
-        <SearchBox
-          key={site + "/" + term}
-          site={site}
-          term={term}
-          onSearch={(q) => setParams(q ? { site, q } : { site })}
-        />
-        <div className={styles.actions}>
-          {browse}
-          <button className={ui.button} disabled={random.isPending} onClick={() => random.mutate()}>
-            <Shuffle size={17} />
-            {random.isPending ? "Finding…" : "Random"}
-          </button>
-        </div>
-      </div>
+      </section>
       {random.isError && (
         <p role="alert" className={ui.error}>
           {random.error.message}
@@ -139,11 +163,15 @@ export function Home() {
               Discover
             </button>
           </div>
-          <h1 className={styles.query}>
-            {term
-              ? "Results for “" + term + "”"
-              : (genres.data?.find((option) => option.slug === genre)?.name ?? genre)}
-          </h1>
+          <Decode
+            as="h1"
+            className={styles.query}
+            text={
+              term
+                ? "Results for “" + term + "”"
+                : (genres.data?.find((option) => option.slug === genre)?.name ?? genre)
+            }
+          />
           {term ? (
             <SeriesGrid query={results} empty={`Nothing found for “${term}”.`} />
           ) : (

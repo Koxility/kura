@@ -1,15 +1,33 @@
 import { Bookmark, ChevronLeft, ChevronRight, Film } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { type SeriesSummary, siteNames } from "../api";
 import { Check } from "../Check";
 import { SaveButton, useSaved } from "../saved";
 import ui from "../ui.module.css";
 import styles from "./SeriesGrid.module.css";
+import { Decode } from "../fx/Decode";
 
 interface Results {
   query: { isPending: boolean; error: Error | null; data?: SeriesSummary[] };
   empty: string;
+}
+
+/** Tilts a cover towards the pointer and moves a glare across it. */
+function tilt(event: PointerEvent<HTMLElement>) {
+  if (event.pointerType !== "mouse") return;
+  const box = event.currentTarget.getBoundingClientRect();
+  const x = (event.clientX - box.left) / box.width;
+  const y = (event.clientY - box.top) / box.height;
+  event.currentTarget.style.setProperty("--rx", `${(0.5 - y) * 10}deg`);
+  event.currentTarget.style.setProperty("--ry", `${(x - 0.5) * 12}deg`);
+  event.currentTarget.style.setProperty("--gx", `${x * 100}%`);
+  event.currentTarget.style.setProperty("--gy", `${y * 100}%`);
+}
+
+function untilt(event: PointerEvent<HTMLElement>) {
+  event.currentTarget.style.removeProperty("--rx");
+  event.currentTarget.style.removeProperty("--ry");
 }
 
 export function Cover({ item }: { item: SeriesSummary }) {
@@ -38,8 +56,10 @@ function Cards({ items, source = false }: { items: SeriesSummary[]; source?: boo
         className={ui.card}
         title={series.title}
       >
-        {series.downloaded && <Check badge label="Already downloaded" />}
-        <Cover item={series} />
+        <span className={ui.lift} onPointerMove={tilt} onPointerLeave={untilt}>
+          {series.downloaded && <Check badge label="Already downloaded" />}
+          <Cover item={series} />
+        </span>
         <span className={ui.cardTitle + " " + styles.title}>{series.title}</span>
         {source && <span className={ui.cardSite}>{siteNames[series.site]}</span>}
       </Link>
@@ -58,8 +78,12 @@ export function SeriesGrid({ query, empty }: Results) {
   if (query.isPending || !query.data)
     return (
       <ul className={ui.grid} aria-label="Loading titles" aria-busy>
-        {Array.from({ length: 6 }, (_, i) => (
-          <li className={ui.cover} key={i} />
+        {Array.from({ length: 7 }, (_, i) => (
+          <li
+            className={`${ui.cover} ${ui.skeleton}`}
+            key={i}
+            style={{ animationDelay: `${i * 90}ms` }}
+          />
         ))}
       </ul>
     );
@@ -131,7 +155,7 @@ export function SavedPage() {
   const { items } = useSaved();
   return (
     <>
-      <h1>Saved</h1>
+      <Decode as="h1" text="Saved" />
       {items.length ? (
         <>
           <p className={ui.muted}>Saved in this browser · {items.length}</p>

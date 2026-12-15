@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, type Entry, formatBytes, type LibraryRoot } from "../api";
 import ui from "../ui.module.css";
+import { Decode } from "../fx/Decode";
 import styles from "./Library.module.css";
 
 function address(root: number, path = "") {
@@ -18,7 +19,7 @@ export function LibraryPage() {
   const path = root && String(root.id) === params.get("root") ? (params.get("path") ?? "") : "";
   return (
     <>
-      <h1>Library</h1>
+      <Decode as="h1" text="Library" />
       {roots.isPending && <p role="status">Loading libraries…</p>}
       {roots.error && (
         <p className={ui.error} role="alert">

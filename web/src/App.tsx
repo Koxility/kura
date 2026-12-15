@@ -16,6 +16,8 @@ import { Modal } from "./Modal";
 import { useLiveQueue } from "./queue/useLiveQueue";
 import { ThemeEffects } from "./ThemeEffects";
 import ui from "./ui.module.css";
+import { AsciiField } from "./fx/AsciiField";
+import { Spinner } from "./fx/Decode";
 
 const AutoSyncPage = lazy(() =>
   import("./pages/AutoSync").then((m) => ({ default: m.AutoSyncPage })),
@@ -44,9 +46,10 @@ export function App() {
   if (pathname === "/confirm-email") return <ConfirmEmail />;
   if (status.isPending)
     return (
-      <p className={styles.centered} role="status">
-        Connecting to Kura…
-      </p>
+      <div className={styles.boot}>
+        <AsciiField className={styles.bootField} size={9} />
+        <Spinner label="Connecting to Kura" />
+      </div>
     );
   if (status.isError) {
     return (
@@ -282,30 +285,26 @@ function Pages({ needsLibrary, user }: { needsLibrary: boolean; user: User }) {
         </p>
       )}
       <PageBoundary key={pathname.split("/")[1]}>
-        <Suspense
-          fallback={
-            <p className={ui.notice} role="status">
-              Loading…
-            </p>
-          }
-        >
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/saved" element={<SavedPage />} />
-            <Route path="/series/:site/:slug" element={<SeriesPage />} />
-            {user.role === "admin" && (
-              <>
-                <Route path="/library" element={<LibraryPage />} />
-                <Route path="/auto-sync" element={<AutoSyncPage />} />
-              </>
-            )}
-            <Route path="/settings/:section?/:part?" element={<SettingsPage user={user} />} />
-            <Route path="/calendar" element={<CalendarPage />} />
-            <Route path="/queue" element={<Queue admin={user.role === "admin"} />} />
-            <Route path="/requests" element={<Requests admin={user.role === "admin"} />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Suspense>
+        <div className={styles.enter}>
+          <Suspense fallback={<Spinner />}>
+            <Routes>
+              <Route path="/" element={<Home />} />
+              <Route path="/saved" element={<SavedPage />} />
+              <Route path="/series/:site/:slug" element={<SeriesPage />} />
+              {user.role === "admin" && (
+                <>
+                  <Route path="/library" element={<LibraryPage />} />
+                  <Route path="/auto-sync" element={<AutoSyncPage />} />
+                </>
+              )}
+              <Route path="/settings/:section?/:part?" element={<SettingsPage user={user} />} />
+              <Route path="/calendar" element={<CalendarPage />} />
+              <Route path="/queue" element={<Queue admin={user.role === "admin"} />} />
+              <Route path="/requests" element={<Requests admin={user.role === "admin"} />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </div>
       </PageBoundary>
     </>
   );
