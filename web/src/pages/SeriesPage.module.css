@@ -1,48 +1,104 @@
-.header {
+.page {
+  max-width: 980px;
+  margin: auto;
+}
+.links,
+.actions {
   display: flex;
-  gap: 32px;
-  align-items: flex-start;
-  justify-content: center;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
-
-/* Beside the cover, the text reads from the left. */
-.header h1,
-.header p {
-  text-align: left;
-}
-
-.header .description {
-  margin-inline: 0;
-}
-
-.cover {
-  flex: none;
-  width: 180px;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--radius-cover);
-  background: var(--surface);
-  object-fit: cover;
-}
-
-.description {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
-  line-clamp: 5;
-}
-
-.back {
+.links {
   margin-bottom: 24px;
 }
-
+.links button:first-child {
+  padding-left: 0;
+}
+.links button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.header {
+  display: grid;
+  grid-template-columns: 154px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 14px 32px;
+}
+.cover {
+  grid-row: span 2;
+}
+.identity {
+  padding-top: 12px;
+  font-size: 14px;
+}
+.identity h1 {
+  margin-top: 8px;
+  letter-spacing: -0.04em;
+}
+.identity a:hover {
+  color: var(--accent);
+}
+.story p {
+  margin: 0;
+  color: var(--text-2);
+  max-width: 75ch;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.story button {
+  padding: 8px 0;
+  background: none;
+  color: var(--text);
+  border: 0;
+  font: 500 14px var(--font);
+  cursor: pointer;
+}
+.actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--bg);
+  padding-block: 16px;
+  justify-content: flex-end;
+  font-size: 14px;
+  border-top: 1px solid var(--line);
+  margin-top: -1px;
+}
+.actions span {
+  margin-right: auto;
+}
+.actions span:empty {
+  display: none;
+}
+.options {
+  display: flex;
+  align-items: end;
+  gap: 14px 18px;
+  flex-wrap: wrap;
+  margin: 32px 0 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.options label {
+  margin: 0;
+  min-width: 0;
+  flex: 0 1 190px;
+}
+.options label.exclude {
+  flex: 1 1 235px;
+  min-height: 44px;
+  font-size: 14px;
+}
+.options select {
+  min-width: 0;
+}
 .inventory {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  max-width: 860px;
-  margin: 40px auto 0;
+  margin: 0 auto;
+  min-height: 42px;
   color: var(--text-2);
   font-size: var(--size-s);
 }
@@ -59,7 +115,6 @@
 
 /* Seasons as a tree, each season a row that opens to its episodes. */
 .tree {
-  max-width: 860px;
   margin: 12px auto 0;
   padding: 0;
   list-style: none;
@@ -94,7 +149,8 @@
 
 .chevron {
   flex: none;
-  width: 12px;
+  width: 16px;
+  display: grid;
   color: var(--text-3);
   font-size: var(--size-xs);
 }
@@ -119,45 +175,54 @@
   display: flex;
   align-items: center;
   gap: 16px;
+  overflow-wrap: anywhere;
   padding: 10px 4px 10px 6px;
   border-bottom: 1px solid var(--line);
   font-size: var(--size-m);
 }
 
-/* Choices and buttons come after the tree, at the end of the page. */
-.options {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0 16px;
-  margin-top: 40px;
-}
-
-.options > label {
-  width: 220px;
-}
-
-.exclude {
-  flex-basis: 100%;
-  justify-content: center;
-  margin-top: 20px;
-}
-
 @media (max-width: 720px) {
   .header {
-    flex-direction: column;
+    grid-template-columns: 96px minmax(0, 1fr);
+    grid-template-rows: auto;
+    gap: 16px;
     align-items: center;
-    gap: 20px;
   }
-
   .cover {
-    width: 120px;
+    grid-row: auto;
   }
-
-  .inventory {
-    margin-top: 24px;
+  .identity {
+    padding: 0;
+    font-size: 13px;
   }
-
+  .identity h1 {
+    font-size: 23px;
+  }
+  .story {
+    grid-column: 1/-1;
+    font-size: 14px;
+  }
+  .options {
+    margin: 20px 0 8px;
+    gap: 10px;
+  }
+  .options label {
+    flex: 1 1 40%;
+  }
+  .options label.exclude {
+    flex-basis: 100%;
+  }
+  .actions {
+    gap: 8px;
+    padding-block: 12px;
+  }
+  .actions span {
+    flex-basis: 100%;
+  }
+  .actions button {
+    flex: 1;
+    padding-inline: 8px;
+  }
   .seasonToggle {
     gap: 8px;
     flex-wrap: wrap;
@@ -194,10 +259,6 @@
   .episode > :last-child:not(:first-child) {
     flex: 0 0 100%;
     padding-left: 58px;
-  }
-
-  .options > label {
-    width: 100%;
   }
 }
 

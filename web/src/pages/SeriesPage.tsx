@@ -25,6 +25,9 @@ import {
   supportedHosters,
 } from "../api";
 import { coverage, seasonLoader } from "../season";
+import { ArrowLeft, ChevronDown, ChevronRight } from "lucide-react";
+import { SaveButton } from "../saved";
+import { Cover } from "./SeriesGrid";
 import { Check } from "../Check";
 import ui from "../ui.module.css";
 import styles from "./SeriesPage.module.css";
@@ -38,6 +41,7 @@ export function SeriesPage() {
 }
 
 function Title({ site, slug }: { site: string; slug: string }) {
+  const [expanded, setExpanded] = useState(false);
   const client = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
@@ -200,239 +204,253 @@ function Title({ site, slug }: { site: string; slug: string }) {
 
   return (
     <>
-      <button
-        type="button"
-        className={`${ui.round} ${styles.back}`}
-        aria-label="Back"
-        onClick={back}
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path
-            d="M10 3 5 8l5 5"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-
-      <header className={styles.header}>
-        {summary.cover_url && (
-          <img
-            className={styles.cover}
-            src={summary.cover_url}
-            alt=""
-            referrerPolicy="no-referrer"
-          />
-        )}
-        <div>
-          <p className={ui.muted}>
-            {siteNames[summary.site]}
-            {imdb_id && ` · ${imdb_id}`}
-          </p>
-          <h1>{summary.title}</h1>
-          {description && <p className={`${ui.lead} ${styles.description}`}>{description}</p>}
-        </div>
-      </header>
-
-      <div className={styles.inventory}>
-        {downloaded.isError || failed.length > 0 ? (
-          <>
-            <span className={ui.warn} role="alert">
-              Could not check every episode.
-            </span>
-            <button
-              type="button"
-              className={ui.button}
-              onClick={() => {
-                if (downloaded.isError) downloaded.refetch();
-                for (const list of failed) list.refetch();
-              }}
-            >
-              Retry check
-            </button>
-          </>
-        ) : !ready ? (
-          <span role="status">Checking your library…</span>
-        ) : (
-          <>
-            <span>
-              {inventory.reduce((sum, item) => sum + item.downloaded, 0)} downloaded ·{" "}
-              {missing.length} missing
-            </span>
-            {missing.length > 0 && missing.length <= 5000 && (
-              <button
-                type="button"
-                className={ui.button}
-                disabled={send.isPending}
-                onClick={() => {
-                  setWholeSeasons([]);
-                  setSingle(missing);
-                }}
-              >
-                Select missing ({missing.length})
-              </button>
-            )}
-          </>
-        )}
-        {!nothingPicked && (
-          <button
-            type="button"
-            className={ui.ghost}
-            disabled={send.isPending}
-            onClick={() => {
-              setWholeSeasons([]);
-              setSingle([]);
-            }}
-          >
-            Clear selection
+      <div className={styles.page}>
+        <div className={styles.links}>
+          <button type="button" className={ui.ghost} onClick={back}>
+            <ArrowLeft size={17} />
+            Back
           </button>
-        )}
-      </div>
-      <ul className={styles.tree} aria-label="Seasons">
-        {seasons.map((season, index) => (
-          <SeasonRow
-            key={season}
-            episodes={lists[index]}
-            inventory={inventory[index]}
-            season={season}
-            have={have}
-            whole={wholeSeasons.includes(season)}
-            onWhole={(on) => {
-              setSingle(single.filter((key) => !key.startsWith(`${season}:`)));
-              setWholeSeasons(
-                on ? [...wholeSeasons, season] : wholeSeasons.filter((other) => other !== season),
-              );
-            }}
-            single={selectedKeys}
-            onSingle={(key) =>
-              setSingle(
-                single.includes(key) ? single.filter((other) => other !== key) : [...single, key],
-              )
-            }
-          />
-        ))}
-      </ul>
-
-      <section className={styles.options} aria-label={`${verb} options`}>
-        <label className={ui.field}>
-          Language
-          <select
-            className={ui.input}
-            value={language}
-            onChange={(event) => setLanguage(event.target.value)}
-          >
-            {/* The default comes first and keeps the fallback to the next languages. Only
-                languages the picked episodes are offered in are listed. */}
-            {offerDefault && (
-              <option value="">
-                {defaultLanguage ? languageNames[defaultLanguage] : "Default"}
-              </option>
-            )}
-            {(available ?? [])
-              .filter((option) => !offerDefault || option !== defaultLanguage)
-              .map((option) => (
-                <option key={option} value={option}>
-                  {languageNames[option]}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label className={ui.field}>
-          Provider
-          <select
-            className={ui.input}
-            value={hoster}
-            onChange={(event) => setHoster(event.target.value)}
-          >
-            <option value="">
-              {defaultHoster ? (hosterNames[defaultHoster] ?? defaultHoster) : "Default"}
-            </option>
-            {supportedHosters
-              .filter((option) => option !== defaultHoster)
-              .map((option) => (
-                <option key={option} value={option}>
-                  {hosterNames[option] ?? option}
-                </option>
-              ))}
-          </select>
-        </label>
-        {admin && libraries.length > 1 && (
+          <SaveButton item={summary} />
+        </div>
+        <header className={styles.header}>
+          <div className={styles.cover}>
+            <Cover item={summary} />
+          </div>
+          <div className={styles.identity}>
+            <div className={ui.muted}>
+              {siteNames[summary.site]}
+              {imdb_id && (
+                <>
+                  {" "}
+                  ·{" "}
+                  <a
+                    href={"https://www.imdb.com/title/" + imdb_id + "/"}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    IMDb ↗
+                  </a>
+                </>
+              )}
+            </div>
+            <h1>{summary.title}</h1>
+          </div>
+          {description && (
+            <div className={styles.story}>
+              <p>
+                {!expanded && description.length > 300
+                  ? description.slice(0, 300).trimEnd() + "…"
+                  : description}
+              </p>
+              {description.length > 300 && (
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  {expanded ? "Show less" : "Read more"}
+                </button>
+              )}
+            </div>
+          )}
+        </header>
+        <section className={styles.options} aria-label={`${verb} options`}>
           <label className={ui.field}>
-            Library
+            Language
             <select
               className={ui.input}
-              value={library}
-              onChange={(event) => setLibrary(event.target.value)}
+              value={language}
+              onChange={(event) => setLanguage(event.target.value)}
             >
-              <option value="">{defaultLibrary ?? "Default"}</option>
-              {libraries
-                .filter((name) => name !== defaultLibrary)
-                .map((name) => (
-                  <option key={name} value={name}>
-                    {name}
+              {/* The default comes first and keeps the fallback to the next languages. Only
+                languages the picked episodes are offered in are listed. */}
+              {offerDefault && (
+                <option value="">
+                  {defaultLanguage ? languageNames[defaultLanguage] : "Default"}
+                </option>
+              )}
+              {(available ?? [])
+                .filter((option) => !offerDefault || option !== defaultLanguage)
+                .map((option) => (
+                  <option key={option} value={option}>
+                    {languageNames[option]}
                   </option>
                 ))}
             </select>
           </label>
-        )}
-        {admin && (
-          <label className={`${ui.check} ${styles.exclude}`}>
-            <input
-              type="checkbox"
-              checked={excluded}
-              disabled={exclude.isPending || !settings.data}
-              onChange={(event) => exclude.mutate(event.target.checked)}
-            />
-            Exclude this title from Auto-Sync
+          <label className={ui.field}>
+            Provider
+            <select
+              className={ui.input}
+              value={hoster}
+              onChange={(event) => setHoster(event.target.value)}
+            >
+              <option value="">
+                {defaultHoster ? (hosterNames[defaultHoster] ?? defaultHoster) : "Default"}
+              </option>
+              {supportedHosters
+                .filter((option) => option !== defaultHoster)
+                .map((option) => (
+                  <option key={option} value={option}>
+                    {hosterNames[option] ?? option}
+                  </option>
+                ))}
+            </select>
           </label>
-        )}
-      </section>
-
-      <div className={ui.actions}>
-        <span className={ui.muted} role="status">
-          {send.isPending
-            ? admin
-              ? "Adding to the queue…"
-              : "Sending the request…"
-            : !nothingPicked
-              ? `${count} selected`
-              : send.isSuccess &&
-                (admin
-                  ? send.data.queued === 0
-                    ? "Already in the queue or downloaded."
-                    : `Added ${send.data.queued} to the queue.`
-                  : "Request sent. An admin will look at it.")}
-          {send.isSuccess && nothingPicked && (
-            <Link className={styles.result} to={admin ? "/queue" : "/requests"}>
-              {admin ? "View queue" : "View requests"}
-            </Link>
+          {admin && libraries.length > 1 && (
+            <label className={ui.field}>
+              Library
+              <select
+                className={ui.input}
+                value={library}
+                onChange={(event) => setLibrary(event.target.value)}
+              >
+                <option value="">{defaultLibrary ?? "Default"}</option>
+                {libraries
+                  .filter((name) => name !== defaultLibrary)
+                  .map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+              </select>
+            </label>
           )}
-        </span>
-        <button
-          type="button"
-          className={ui.primary}
-          disabled={nothingPicked || send.isPending}
-          onClick={() => start(selected())}
-        >
-          {verb} Selected
-        </button>
-        <button
-          type="button"
-          className={ui.button}
-          disabled={send.isPending}
-          onClick={() => start({ all: true, seasons: [], episodes: [] })}
-        >
-          {verb} All
-        </button>
-      </div>
-      {(send.error ?? exclude.error) && (
-        <p className={ui.error} role="alert">
-          {(send.error ?? exclude.error)?.message}
-        </p>
-      )}
+          {admin && (
+            <label className={`${ui.check} ${styles.exclude}`}>
+              <input
+                type="checkbox"
+                checked={excluded}
+                disabled={exclude.isPending || !settings.data}
+                onChange={(event) => exclude.mutate(event.target.checked)}
+              />
+              Exclude this title from Auto-Sync
+            </label>
+          )}
+        </section>
 
+        <div className={styles.inventory}>
+          {downloaded.isError || failed.length > 0 ? (
+            <>
+              <span className={ui.warn} role="alert">
+                Could not check every episode.
+              </span>
+              <button
+                type="button"
+                className={ui.button}
+                onClick={() => {
+                  if (downloaded.isError) downloaded.refetch();
+                  for (const list of failed) list.refetch();
+                }}
+              >
+                Retry check
+              </button>
+            </>
+          ) : !ready ? (
+            <span role="status">Checking your library…</span>
+          ) : (
+            <>
+              <span>
+                {inventory.reduce((sum, item) => sum + item.downloaded, 0)} downloaded ·{" "}
+                {missing.length} missing
+              </span>
+              {missing.length > 0 && missing.length <= 5000 && (
+                <button
+                  type="button"
+                  className={ui.button}
+                  disabled={send.isPending}
+                  onClick={() => {
+                    setWholeSeasons([]);
+                    setSingle(missing);
+                  }}
+                >
+                  Select missing ({missing.length})
+                </button>
+              )}
+            </>
+          )}
+          {!nothingPicked && (
+            <button
+              type="button"
+              className={ui.ghost}
+              disabled={send.isPending}
+              onClick={() => {
+                setWholeSeasons([]);
+                setSingle([]);
+              }}
+            >
+              Clear selection
+            </button>
+          )}
+        </div>
+        <ul className={styles.tree} aria-label="Seasons">
+          {seasons.map((season, index) => (
+            <SeasonRow
+              key={season}
+              episodes={lists[index]}
+              inventory={inventory[index]}
+              season={season}
+              have={have}
+              whole={wholeSeasons.includes(season)}
+              onWhole={(on) => {
+                setSingle(single.filter((key) => !key.startsWith(`${season}:`)));
+                setWholeSeasons(
+                  on ? [...wholeSeasons, season] : wholeSeasons.filter((other) => other !== season),
+                );
+              }}
+              single={selectedKeys}
+              onSingle={(key) =>
+                setSingle(
+                  single.includes(key) ? single.filter((other) => other !== key) : [...single, key],
+                )
+              }
+            />
+          ))}
+        </ul>
+
+        <div className={styles.actions}>
+          <span className={ui.muted} role="status">
+            {send.isPending
+              ? admin
+                ? "Adding to the queue…"
+                : "Sending the request…"
+              : !nothingPicked
+                ? `${count} selected`
+                : send.isSuccess &&
+                  (admin
+                    ? send.data.queued === 0
+                      ? "Already in the queue or downloaded."
+                      : `Added ${send.data.queued} to the queue.`
+                    : "Request sent. An admin will look at it.")}
+            {send.isSuccess && nothingPicked && (
+              <Link className={styles.result} to={admin ? "/queue" : "/requests"}>
+                {admin ? "View queue" : "View requests"}
+              </Link>
+            )}
+          </span>
+          <button
+            type="button"
+            className={ui.primary}
+            disabled={nothingPicked || send.isPending}
+            onClick={() => start(selected())}
+          >
+            {verb} Selected
+          </button>
+          <button
+            type="button"
+            className={ui.button}
+            disabled={send.isPending}
+            onClick={() => start({ all: true, seasons: [], episodes: [] })}
+          >
+            {verb} All
+          </button>
+        </div>
+        {(send.error ?? exclude.error) && (
+          <p className={ui.error} role="alert">
+            {(send.error ?? exclude.error)?.message}
+          </p>
+        )}
+      </div>
       {asking && (
         <ImdbPrompt
           title={summary.title}
@@ -481,7 +499,7 @@ function SeasonRow({
           onClick={() => setOpen(!open)}
         >
           <span className={styles.chevron} aria-hidden="true">
-            {open ? "▾" : "▸"}
+            {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
           </span>
           <span className={ui.grow}>{seasonName(season)}</span>
           {got > 0 && !complete && <span className={ui.ok}>{got} downloaded</span>}

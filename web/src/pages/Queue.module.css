@@ -75,12 +75,13 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px 16px;
-  padding: 18px 0;
+  padding: 16px 0;
   border-bottom: 1px solid var(--line);
 }
 
 .toggle {
   display: flex;
+  align-items: center;
   gap: 10px;
   padding: 0;
   text-align: left;
@@ -95,9 +96,6 @@
 .link {
   color: var(--text-2);
   font-size: var(--size-s);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--text-3);
 }
 
 .totals {
@@ -124,38 +122,20 @@
 }
 
 .strip {
-  display: flex;
-  gap: 2px;
-  height: 6px;
-  overflow: hidden;
-  border-radius: 2px;
-}
-
-.strip > span {
-  flex: 1;
-  background: var(--line);
-  overflow: hidden;
-  border-radius: 1px;
-}
-
-.strip > span > span {
   display: block;
-  background: var(--accent);
+  height: 4px;
+  background: var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.strip > span {
+  display: block;
   height: 100%;
+  background: var(--accent);
+  transition: width 300ms linear;
 }
-
-.strip [data-state="done"] {
-  background: var(--ok);
-}
-.strip [data-state="failed"] {
-  background: var(--bad);
-}
-.strip [data-state="cancelled"] {
-  background: var(--text-3);
-}
-
 .summary {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   overflow: hidden;
   font-size: var(--size-s);
   color: var(--text-2);
@@ -206,5 +186,38 @@
   .stats {
     order: 1;
     flex: 0 0 100%;
+  }
+}
+
+.controls button,
+.episodes button {
+  padding: 6px 11px;
+}
+.episodes button {
+  color: var(--text-2);
+}
+.message > p {
+  text-align: left;
+}
+.line:has(.toggle[aria-expanded="true"]) .title {
+  color: var(--accent);
+}
+@media (max-width: 550px) {
+  .filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 18px;
+  }
+  .filters button {
+    white-space: nowrap;
+  }
+  .controls {
+    gap: 6px;
+  }
+  .controls button {
+    padding-inline: 8px;
+  }
+  .tools input {
+    max-width: 100%;
   }
 }

@@ -12,6 +12,7 @@ import {
   type Job,
   type JobState,
 } from "../api";
+import { Pause, Play, ChevronDown, ChevronRight, Download } from "lucide-react";
 import { Confirm } from "../Modal";
 import {
   applyBatch,
@@ -113,12 +114,12 @@ export function Queue({ admin }: { admin: boolean }) {
             disabled={busy}
             onClick={() => action.mutate({ paused: !paused })}
           >
-            <span aria-hidden="true">{paused ? "▶" : "Ⅱ"}</span>{" "}
+            {paused ? <Play size={16} /> : <Pause size={16} />}
             {paused ? "Resume queue" : "Pause queue"}
           </button>
         )}
       </header>
-      {queue.data && (
+      {queue.data && (paused || !!jobs?.length) && (
         <p className={styles.overview}>
           {paused && <strong className={ui.warn}>Paused · </strong>}
           {running.length > 0 && <>{running.length} downloading · </>}
@@ -128,54 +129,68 @@ export function Queue({ admin }: { admin: boolean }) {
             : `${jobs?.filter((job) => job.state === "queued").length} waiting`}
         </p>
       )}
-      <div className={styles.filters} role="group" aria-label="Filter episodes">
-        {filters.map((id) => (
-          <button key={id} type="button" aria-pressed={id === filter} onClick={() => setFilter(id)}>
-            {labels[id]}{" "}
-            <span className={id === "failed" && counts.failed ? ui.bad : undefined}>
-              {counts[id]}
-            </span>
-          </button>
-        ))}
-      </div>
-      <div className={styles.tools}>
-        <input
-          className={`${ui.input} ${ui.compact}`}
-          type="search"
-          value={term}
-          onChange={(event) => setTerm(event.target.value)}
-          placeholder="Title, site or S01E003"
-          aria-label="Search the queue"
-        />
-        <select
-          className={`${ui.input} ${ui.compact}`}
-          value={sort}
-          onChange={(event) => setSort(event.target.value as Sort)}
-          aria-label="Sort order"
-        >
-          {(Object.keys(sorts) as Sort[]).map((id) => (
-            <option key={id} value={id}>
-              {sorts[id]}
-            </option>
-          ))}
-        </select>
-        {admin && retry.ids.length > 0 && (
-          <button type="button" className={ui.button} disabled={busy} onClick={() => act(retry)}>
-            Retry failed ({retry.ids.length})
-          </button>
-        )}
-        {admin && clear.ids.length > 0 && (
-          <button type="button" className={ui.ghost} disabled={busy} onClick={() => act(clear)}>
-            Clear {clear.action.slice(6)} ({clear.ids.length})
-          </button>
-        )}
-      </div>
+      {!!jobs?.length && (
+        <>
+          <div className={styles.filters} role="group" aria-label="Filter episodes">
+            {filters.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={id === filter}
+                onClick={() => setFilter(id)}
+              >
+                {labels[id]}{" "}
+                <span className={id === "failed" && counts.failed ? ui.bad : undefined}>
+                  {counts[id]}
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className={styles.tools}>
+            <input
+              className={`${ui.input} ${ui.compact}`}
+              type="search"
+              value={term}
+              onChange={(event) => setTerm(event.target.value)}
+              placeholder="Title, site or S01E003"
+              aria-label="Search the queue"
+            />
+            <select
+              className={`${ui.input} ${ui.compact}`}
+              value={sort}
+              onChange={(event) => setSort(event.target.value as Sort)}
+              aria-label="Sort order"
+            >
+              {(Object.keys(sorts) as Sort[]).map((id) => (
+                <option key={id} value={id}>
+                  {sorts[id]}
+                </option>
+              ))}
+            </select>
+            {admin && retry.ids.length > 0 && (
+              <button
+                type="button"
+                className={ui.button}
+                disabled={busy}
+                onClick={() => act(retry)}
+              >
+                Retry failed ({retry.ids.length})
+              </button>
+            )}
+            {admin && clear.ids.length > 0 && (
+              <button type="button" className={ui.ghost} disabled={busy} onClick={() => act(clear)}>
+                Clear {clear.action.slice(6)} ({clear.ids.length})
+              </button>
+            )}
+          </div>
+        </>
+      )}
       {confirmation && (
         <Confirm
           title={`${cancelling ? "Cancel" : "Clear"} ${confirmation.ids.length} ${confirmation.ids.length === 1 ? "episode" : "episodes"}?`}
           text={
             cancelling
-              ? "Running downloads stop and lose their partial files. You can retry them later."
+              ? "Kura removes partial files and empty season and series folders. Finished episodes stay in your library."
               : "These entries will disappear from the queue. Files in your library stay on disk."
           }
           action={cancelling ? "Stop downloads" : "Clear entries"}
@@ -211,11 +226,13 @@ export function Queue({ admin }: { admin: boolean }) {
         </p>
       )}
       {queue.isSuccess && shown.length === 0 && (
-        <p className={ui.notice}>
+        <div className={ui.empty}>
           {!jobs?.length ? (
             <>
-              Your queue is empty.{" "}
-              <Link className={styles.link} to="/">
+              <Download />
+              <h2>Your queue is empty</h2>
+              <p>Select episodes on a series page to start a download.</p>
+              <Link className={ui.primary} to="/">
                 Browse titles
               </Link>
             </>
@@ -233,7 +250,7 @@ export function Queue({ admin }: { admin: boolean }) {
               </button>
             </>
           )}
-        </p>
+        </div>
       )}
       <ul className={ui.list}>
         {shown.map((group) => (
@@ -274,7 +291,7 @@ const stateStyles: Partial<Record<JobState, string>> = {
 
 const starting = (job: Job) => job.progress === 0 && !job.bytes;
 
-/** One mark per episode in season order. Cap the DOM cost for long-running shows. */
+/** Total progress stays compact even for very long series. */
 function EpisodeStrip({ group }: { group: Group }) {
   const value = Math.round(group.progress * 100);
   return (
@@ -286,17 +303,7 @@ function EpisodeStrip({ group }: { group: Group }) {
       aria-valuemin={0}
       aria-valuemax={100}
     >
-      {group.jobs.length <= 60 ? (
-        group.jobs.map((job) => (
-          <span key={job.id} data-state={job.state}>
-            {job.state === "running" && <span style={{ width: `${job.progress * 100}%` }} />}
-          </span>
-        ))
-      ) : (
-        <span>
-          <span style={{ width: `${value}%` }} />
-        </span>
-      )}
+      <span style={{ width: `${value}%` }} />
     </span>
   );
 }
@@ -343,7 +350,7 @@ function GroupRow({
           aria-label={`${open ? "Hide" : "Show"} the episodes of ${group.title}`}
           onClick={onToggle}
         >
-          <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+          {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
           <span className={styles.title}>{group.title}</span>
         </button>
         <Link
@@ -361,7 +368,7 @@ function GroupRow({
           {counts.cancelled > 0 && <span>{counts.cancelled} cancelled</span>}
         </div>
         <div className={styles.detail}>
-          <EpisodeStrip group={group} />
+          {active > 0 && <EpisodeStrip group={group} />}
           <p className={styles.summary} title={status}>
             {status}
           </p>
