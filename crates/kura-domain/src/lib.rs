@@ -74,6 +74,18 @@ text_enum! {
     }
 }
 
+/// A batch only affects visible jobs still in the indicated state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueAction {
+    Cancel,
+    RetryFailed,
+    RetryCancelled,
+    ClearDone,
+    ClearFailed,
+    ClearCancelled,
+}
+
 /// A series as it appears in search results and lists.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SeriesSummary {
