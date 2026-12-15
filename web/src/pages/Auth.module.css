@@ -64,3 +64,15 @@
   color: var(--text-2);
   text-align: center;
 }
+
+/* While the login goes through and the kanji flies towards you, the form fades away. */
+.form > :not(.art) {
+  transition:
+    opacity 450ms ease-in,
+    transform 450ms ease-in;
+}
+
+.form[data-leaving="true"] > :not(.art) {
+  opacity: 0;
+  transform: scale(0.97);
+}
