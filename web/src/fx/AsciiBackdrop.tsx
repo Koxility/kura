@@ -23,8 +23,8 @@ interface Anchor {
   /** The kanji drawn ahead of time, its rows renewed a few at a time, and where its ink
    *  is, to clear the dust there. */
   sprite?: { picture: HTMLCanvasElement; holes: HTMLCanvasElement; row: number; width: number; height: number };
-  /** Flying in or out: zoom from `from` to `to` over `duration` ms from `start`. */
-  fly?: { from: number; to: number; start: number; duration: number; out: boolean };
+  /** Flying in: zoom from `from` to `to` over `duration` ms from `start`. */
+  fly?: { from: number; to: number; start: number; duration: number };
 }
 
 const anchors = new Set<Anchor>();
@@ -51,20 +51,8 @@ function targetAt(x: number, y: number): HTMLElement | null {
 }
 
 /** Marks the box the kanji 蔵 is drawn into, by the backdrop. `pulse` plays its decode again. */
-/** The kanji fly towards the viewer and fade, e.g. as a login goes through; resolves once
- *  they are gone. At once when there is no kanji or reduced motion is asked for. */
-export function flyAway(): Promise<void> {
-  if (anchors.size === 0 || prefersReducedMotion()) return Promise.resolve();
-  const start = performance.now();
-  for (const anchor of anchors) {
-    anchor.fly = { from: 1, to: 6, start, duration: FLY_OUT_MS, out: true };
-  }
-  return new Promise((done) => setTimeout(done, FLY_OUT_MS));
-}
-
-/** How long the kanji take to fly in, and away. */
+/** How long a kanji takes to fly in. */
 const FLY_IN_MS = 1100;
-const FLY_OUT_MS = 650;
 
 export function KanjiAnchor({
   className,
@@ -86,7 +74,7 @@ export function KanjiAnchor({
       element: element.current,
       born,
       chars: [],
-      fly: intro ? { from: 0.25, to: 1, start: born, duration: FLY_IN_MS, out: false } : undefined,
+      fly: intro ? { from: 0.25, to: 1, start: born, duration: FLY_IN_MS } : undefined,
     };
     anchor.current = entry;
     anchors.add(entry);
@@ -160,7 +148,7 @@ export function AsciiBackdrop({ dust = true, ascii = true }: { dust?: boolean; a
     let frame = 0;
     let lastFrame = 0;
     let visible = !document.hidden;
-    // The dust over the whole window drifts slowly: it is drawn anew about thirty times a
+    // The dust over the whole window drifts slowly: it is drawn anew about twenty times a
     // second, a few rows each frame into a back layer that takes over once complete, so no
     // frame carries the whole of it. The kanji likewise, onto a picture of its own. Each
     // frame only places these where they belong, and draws the few cells around the pointer.
@@ -469,16 +457,13 @@ export function AsciiBackdrop({ dust = true, ascii = true }: { dust?: boolean; a
       return sprite;
     }
 
-    /** How far a kanji is zoomed and how visible, for flying in and out (login). */
+    /** How far a kanji is zoomed and how visible, while it flies in (login). */
     function zoomOf(anchor: Anchor, now: number) {
       const fly = anchor.fly;
       if (!fly || still) return { scale: 1, alpha: 1 };
       const t = Math.min(1, Math.max(0, (now - fly.start) / fly.duration));
-      const k = fly.out ? t ** 2.2 : 1 - (1 - t) ** 3;
-      return {
-        scale: fly.from + (fly.to - fly.from) * k,
-        alpha: fly.out ? 1 - t : Math.min(1, t * 1.6),
-      };
+      const k = 1 - (1 - t) ** 3;
+      return { scale: fly.from + (fly.to - fly.from) * k, alpha: Math.min(1, t * 1.6) };
     }
 
     function render(now: number) {

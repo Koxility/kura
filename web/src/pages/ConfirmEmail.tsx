@@ -25,7 +25,7 @@ export function ConfirmEmail() {
 
   return (
     <main className={styles.page}>
-      <div className={styles.form}>
+      <div className={styles.form} data-lens-ignore>
         <KanjiAnchor className={styles.art} />
         <Decode as="h1" text="Kura" />
         {!token ? (
