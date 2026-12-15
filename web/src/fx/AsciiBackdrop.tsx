@@ -174,8 +174,9 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
     /** Where the lens wants to be: the target's box, or the dot at the pointer. */
     function goal() {
       if (target) {
+        // The plate reaches this far past the target (base.css, --lit-spread).
         const r = target.getBoundingClientRect();
-        return { x: r.left, y: r.top, w: r.width, h: r.height };
+        return { x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 };
       }
       return { x: pointer.x, y: pointer.y, w: DOT, h: DOT };
     }
@@ -185,9 +186,18 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
       lensPower += ((pointer.x > -9000 ? 1 : 0) - lensPower) * 0.12;
       const next = pointer.x > -9000 ? targetAt(pointer.x, pointer.y) : null;
       if (next !== target) {
+        target?.removeAttribute("data-lit");
         target = next;
         from = shape;
         changed = now;
+        // The target lights up itself (base.css): on a plate of its own if it has no
+        // background, else with a ring. The plate covers the backdrop, so its text stays clear.
+        if (target && withDust.current) {
+          const fill = getComputedStyle(target).backgroundColor;
+          const clear = fill === "transparent" || /rgba\(.*,\s*0\)$/.test(fill);
+          const field = target.matches("input, select, textarea");
+          target.setAttribute("data-lit", clear && !field ? "plate" : "ring");
+        }
       }
       // Grows into a box in 0.42 s, back to the dot in 0.3 s, eased out.
       const t = Math.min(1, (now - changed) / (target ? 420 : 300));
@@ -202,28 +212,23 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
     }
 
     /** How much the lens touches a point, 0 to 1. Around the pointer: the dot, bright in the
-     *  middle. Around a target: its rim lights up, wild and flickering, a few pixels either
-     *  side of its edge, while its inside keeps only a thin, faint shimmer, so text there
-     *  stays readable. Between the two it blends by the lens's size. */
+     *  middle. Around a target: an aura just outside its plate, wild and flickering, never
+     *  behind it, so nothing on the plate has to compete with it. Between the two it blends
+     *  by the lens's size. */
     function lensAt(x: number, y: number, time: number) {
       if (lensPower < 0.01) return 0;
-      const right = shape.x + shape.w;
-      const bottom = shape.y + shape.h;
-      const dx = Math.max(shape.x - x, 0, x - right);
-      const dy = Math.max(shape.y - y, 0, y - bottom);
+      const dx = Math.max(shape.x - x, 0, x - (shape.x + shape.w));
+      const dy = Math.max(shape.y - y, 0, y - (shape.y + shape.h));
       const outside = Math.hypot(dx, dy);
+      if (outside > 60) return 0;
       const wobble = noise(x * 0.06 + time * 1.4, y * 0.09 - time * 1.1) - 0.5;
-      const dot = outside < 60 ? Math.exp(-((outside + wobble * 18) ** 2) / (2 * 18 * 18)) : 0;
+      const dot = Math.exp(-((outside + wobble * 18) ** 2) / (2 * 18 * 18));
       const blend = Math.min(1, Math.min(shape.w, shape.h) / 40);
       if (blend === 0) return lensPower * dot;
-      // Signed distance to the edge: below 0 inside.
-      const inside = Math.min(x - shape.x, right - x, y - shape.y, bottom - y);
-      const edge = (outside > 0 ? outside : -inside) + wobble * 8;
-      if (edge > 16) return lensPower * dot * (1 - blend);
       const flicker = fbm(x * 0.05 + time * 0.9, y * 0.08 - time * 0.7);
-      const rim = Math.exp(-(edge * edge) / (2 * 5 * 5)) * (0.65 + 0.35 * flicker);
-      const fill = edge < 0 ? 0.08 + 0.2 * flicker : 0;
-      return lensPower * (dot * (1 - blend) + Math.max(rim, fill) * blend);
+      const aura =
+        outside > 0 ? Math.exp(-((outside - 4 + wobble * 6) ** 2) / (2 * 3.5 * 3.5)) * (0.55 + 0.45 * flicker) : 0;
+      return lensPower * (dot * (1 - blend) + aura * blend);
     }
 
     function render(now: number) {
@@ -388,6 +393,7 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
       document.documentElement.addEventListener("pointerleave", onLeave);
     }
     return () => {
+      target?.removeAttribute("data-lit");
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", redraw);

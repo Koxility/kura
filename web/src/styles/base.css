@@ -58,12 +58,27 @@ a {
     0 0 12px var(--bg);
 }
 
-/* Text over the lens stays readable: a dark glow around each letter, like subtitles. */
-:root[data-lens] main :is(a, button, label, [data-lens]):hover {
-  text-shadow:
-    0 0 1px var(--bg),
-    0 0 3px var(--bg),
-    0 0 6px var(--bg),
-    0 0 12px var(--bg),
-    0 0 18px var(--bg);
+/* What the pointer is over, while the ASCII lens runs: a plate of its own, tinted with the
+   accent and edged in it, reaching a little past the element without moving anything. It
+   hides the backdrop behind it, so text on it reads as clearly as anywhere. Elements with a
+   background of their own keep it and get only the edge. */
+[data-lit] {
+  --lit-plate: color-mix(in srgb, var(--accent) 11%, var(--bg));
+  --lit-edge: color-mix(in srgb, var(--accent) 45%, transparent);
+  transition:
+    background-color 200ms ease-out,
+    box-shadow 200ms ease-out;
+}
+
+[data-lit="plate"] {
+  background-color: var(--lit-plate);
+  box-shadow:
+    0 0 0 6px var(--lit-plate),
+    0 0 0 7px var(--lit-edge);
+}
+
+[data-lit="ring"] {
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--accent) 8%, transparent),
+    0 0 0 7px var(--lit-edge);
 }
