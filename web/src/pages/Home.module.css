@@ -14,10 +14,6 @@
   inset: 0 auto 0 50%;
   width: 100vw;
   transform: translateX(-50%);
-  mask-image:
-    linear-gradient(180deg, #000 45%, transparent 100%),
-    linear-gradient(90deg, transparent 0%, #000 25%, #000 75%, transparent 100%);
-  mask-composite: intersect;
 }
 
 .title {
@@ -31,26 +27,57 @@
     0 0 48px var(--bg);
 }
 
-/* Random: the die turns over on hover and keeps rolling while a title is picked. */
+/* Random: on hover the word steps aside and a die fades in beside it, inside the button's own
+   padding, so the button never changes size. While a title is picked, the die rolls in the
+   middle. */
 .random {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  position: relative;
+  padding-inline: 22px;
+}
+
+.label {
+  display: inline-block;
+  transition:
+    transform 260ms var(--ease),
+    opacity 200ms var(--ease);
 }
 
 .die {
-  display: inline-block;
-  font-size: 18px;
-  line-height: 1;
-  transition: transform 500ms var(--spring);
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  opacity: 0;
+  transform: translateX(-4px) rotate(-90deg) scale(0.8);
+  transition:
+    opacity 200ms var(--ease),
+    transform 360ms var(--ease);
 }
 
-.random:hover .die {
-  transform: rotate(180deg);
+.random:hover:enabled .label,
+.random:focus-visible .label {
+  transform: translateX(-8px);
+}
+
+.random:hover:enabled .die,
+.random:focus-visible .die {
+  opacity: 1;
+  transform: none;
+}
+
+.random[data-rolling="true"] .label {
+  opacity: 0;
 }
 
 .random[data-rolling="true"] .die {
-  animation: roll 400ms linear infinite;
+  right: calc(50% - 7px);
+  opacity: 1;
+  transform: none;
+  animation: roll 600ms linear infinite;
 }
 
 @keyframes roll {
@@ -58,6 +85,7 @@
     transform: rotate(360deg);
   }
 }
+
 
 .genre {
   margin-top: 28px;

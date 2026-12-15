@@ -39,6 +39,7 @@ import { ThemeEffects } from "./ThemeEffects";
 import ui from "./ui.module.css";
 import { Decode } from "./fx/Decode";
 import { KuraMark } from "./fx/KuraMark";
+import { AsciiBackdrop } from "./fx/AsciiBackdrop";
 
 const pages = [
   { path: "/", title: "Home" },
@@ -51,6 +52,19 @@ const pages = [
 ];
 
 export function App() {
+  const status = useQuery(statusQuery);
+  const loggedIn = Boolean(status.data?.user);
+  const account = useQuery({ ...accountQuery, enabled: loggedIn });
+  return (
+    <>
+      {/* The person's own theme may draw a background already: then only the kanji shows. */}
+      <AsciiBackdrop dust={!(loggedIn && account.data?.theme?.ascii)} />
+      <Screens />
+    </>
+  );
+}
+
+function Screens() {
   const status = useQuery(statusQuery);
   const { pathname } = useLocation();
   // A reset link opens this page whether or not someone is logged in on this device.
@@ -163,7 +177,7 @@ function Wordmark() {
       onPointerEnter={() => setHovers((count) => count + 1)}
     >
       <KuraMark size={20} className={styles.mark} />
-      <Decode text="Kura" replay={hovers} duration={420} />
+      <Decode text="Kura" replay={hovers} />
     </Link>
   );
 }

@@ -209,6 +209,23 @@
   font: 600 var(--size-s) / 1 var(--font);
 }
 
+/* A cover still on its way: a soft shimmer. */
+.loading {
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 8%) 50%, transparent 70%)
+    var(--hover);
+  background-size: 300% 100%;
+  animation: shimmer 1.4s var(--ease) infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
 .option[aria-selected="true"] .initial {
   background: var(--line);
 }
@@ -318,37 +335,34 @@
   }
 }
 
-/* "Search": a light runs across it now and then; the lens swings in on hover, and while the
-   results load the label goes and the lens circles. */
+/* "Search" and "Random" share one hover: the word steps aside and an icon fades in beside it,
+   inside the button's own padding, so the button never changes size. */
 .go {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding-inline: 22px;
   overflow: hidden;
 }
 
+/* Now and then a soft light passes over "Search". */
 .go::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    105deg,
-    transparent 35%,
-    rgb(255 255 255 / 55%) 50%,
-    transparent 65%
-  );
+  background: linear-gradient(105deg, transparent 38%, rgb(255 255 255 / 35%) 50%, transparent 62%);
   transform: translateX(-130%);
-  animation: glint 5s var(--ease) 1.2s infinite;
+  animation: glint 7s ease-in-out 2s infinite;
   pointer-events: none;
 }
 
 @keyframes glint {
   0%,
-  70% {
+  80% {
     transform: translateX(-130%);
   }
-  85%,
+  95%,
   100% {
     transform: translateX(130%);
   }
@@ -361,43 +375,40 @@
 }
 
 .goIcon {
+  position: absolute;
+  top: 50%;
+  right: 9px;
   display: grid;
   place-items: center;
-  width: 0;
-  margin-left: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
   opacity: 0;
-  transform: translateX(-6px) rotate(-30deg);
+  transform: translateX(-4px) scale(0.8);
   transition:
-    width 260ms var(--ease),
-    margin 260ms var(--ease),
     opacity 200ms var(--ease),
-    transform 360ms var(--spring);
+    transform 260ms var(--ease);
+}
+
+.go:hover .goLabel,
+.go:focus-visible .goLabel {
+  transform: translateX(-8px);
 }
 
 .go:hover .goIcon,
-.go:focus-visible .goIcon,
-.search:focus-within .goIcon {
-  width: 16px;
-  margin-left: 8px;
+.go:focus-visible .goIcon {
   opacity: 1;
   transform: none;
 }
 
-.go:active .goIcon {
-  transform: scale(0.85) rotate(12deg);
-}
-
+/* While the results load: the word gives way to the lens, circling in the middle. */
 .go[data-busy="true"] .goLabel {
   opacity: 0;
-  transform: translateY(-6px);
+  transform: none;
 }
 
 .go[data-busy="true"] .goIcon {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 16px;
-  margin: -8px 0 0 -8px;
+  right: calc(50% - 7px);
   opacity: 1;
   animation: circle 900ms linear infinite;
 }

@@ -1,4 +1,4 @@
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type CSSProperties,
   type FormEvent,
@@ -21,6 +21,12 @@ import styles from "./SearchBox.module.css";
 
 /** Suggestions shown at once. */
 const SUGGESTIONS = 8;
+
+/** Titles looked up for a suggestion list: a few more than shown, as some drop out. */
+const CANDIDATES = 11;
+
+/** A pause in typing this long looks up the suggestions' pages, for their covers. */
+const COVERS_AFTER_MS = 180;
 
 /** A pause in typing this long loads the full results, so Enter shows them at once. */
 const RESULTS_AFTER_MS = 450;
@@ -88,8 +94,34 @@ export function SearchBox({
   const catalog = useQuery(catalogQuery(site));
   const entries = useMemo(() => prepare(catalog.data ?? []), [catalog.data]);
   const typed = draft.trim();
-  const found = useMemo(() => suggest(entries, typed, SUGGESTIONS), [entries, typed]);
+  const candidates = useMemo(() => suggest(entries, typed, CANDIDATES), [entries, typed]);
   const shown = open && typed !== "";
+  // The full list of a site has no pictures, so each suggestion's own page is read for its
+  // cover once typing pauses. A title whose page has no cover, or no page, is left out: every
+  // row shows its picture. Pages read here open at once when picked.
+  const [lookedUp, setLookedUp] = useState("");
+  useEffect(() => {
+    const wait = setTimeout(() => setLookedUp(typed), COVERS_AFTER_MS);
+    return () => clearTimeout(wait);
+  }, [typed]);
+  const pages = useQueries({
+    queries: candidates.map(({ series }) => ({
+      ...seriesQuery(series.site, series.slug),
+      enabled: shown && lookedUp === typed,
+      retry: false,
+    })),
+  });
+  const found = candidates
+    .filter((_, index) => {
+      const page = pages[index];
+      return !page.isError && !(page.data && !page.data.summary.cover_url);
+    })
+    .slice(0, SUGGESTIONS);
+  const pageCovers = new Map(
+    pages.flatMap((page) =>
+      page.data?.summary.cover_url ? [[page.data.summary.slug, page.data.summary.cover_url]] : [],
+    ),
+  );
   const allRow = found.length;
   const hint = useTypewriter(draft === "" ? hints : []);
   // The title shown large on the left of the suggestions: the picked row, else the first.
@@ -105,6 +137,7 @@ export function SearchBox({
     enabled: shown && previewSlug !== undefined && previewSlug === focus?.slug,
   });
   const covers = shown ? knownCovers(client) : new Map<string, string>();
+  for (const [slug, cover] of pageCovers) covers.set(slug, cover);
   const focusCover =
     focus &&
     ((preview.data?.summary.slug === focus.slug && preview.data.summary.cover_url) ||
@@ -219,7 +252,7 @@ export function SearchBox({
                   <span className={styles.blank}>{focus.title.charAt(0)}</span>
                 )}
               </span>
-              <Decode className={styles.previewTitle} text={focus.title} duration={420} />
+              <Decode className={styles.previewTitle} text={focus.title} duration={500} />
               <span className={styles.previewStory}>
                 {focusStory || (preview.isFetching ? "Reading the page…" : "")}
               </span>
@@ -250,9 +283,7 @@ export function SearchBox({
                       referrerPolicy="no-referrer"
                     />
                   ) : (
-                    <span className={styles.initial} aria-hidden="true">
-                      {series.title.charAt(0)}
-                    </span>
+                    <span className={`${styles.initial} ${styles.loading}`} aria-hidden="true" />
                   )}
                   <span className={styles.names}>
                     <span className={styles.title}>

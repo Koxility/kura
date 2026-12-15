@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { accountQuery, api } from "../api";
 import ui from "../ui.module.css";
 import styles from "./Auth.module.css";
-import { AsciiField } from "../fx/AsciiField";
+import { KanjiAnchor } from "../fx/AsciiBackdrop";
 import { Decode } from "../fx/Decode";
 
 /** Where the link mailed to a new email address leads. Opening it makes the address the
@@ -26,7 +26,7 @@ export function ConfirmEmail() {
   return (
     <main className={styles.page}>
       <div className={styles.form}>
-        <AsciiField className={styles.art} size={8} />
+        <KanjiAnchor className={styles.art} />
         <Decode as="h1" text="Kura" />
         {!token ? (
           <p className={ui.lead}>

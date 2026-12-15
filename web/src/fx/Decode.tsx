@@ -1,57 +1,72 @@
 import { type ElementType, useEffect, useRef, useState } from "react";
-import { prefersReducedMotion, randomChar } from "./noise";
+import { prefersReducedMotion } from "./noise";
 import styles from "./fx.module.css";
 
+/** Calm stand-ins for a letter still settling: lowercase, a few marks, nothing loud. */
+const SOFT = "abcdefghijkmnopqrstuvwxyz-_/:.";
+
 /**
- * Text that decodes out of random characters, left to right, whenever it changes or `replay`
- * changes. Screen readers read the final text at once; the flicker is hidden from them.
+ * Text that writes itself in, left to right, whenever it changes or `replay` changes: the
+ * letters already there, two soft stand-ins at the front that change a few times a second, and
+ * the rest held in place but not yet visible, so nothing around it moves. Screen readers read
+ * the final text at once; the stand-ins are hidden from them.
  */
 export function Decode({
   text,
   as: Tag = "span",
   className,
-  duration = 700,
+  duration,
   replay,
 }: {
   text: string;
   as?: ElementType;
   className?: string;
-  /** For the whole text, in milliseconds. */
+  /** For the whole text, in milliseconds; by default it grows with the length, within 0.6–1.4 s. */
   duration?: number;
   replay?: unknown;
 }) {
-  const [shown, setShown] = useState(text);
+  const [at, setAt] = useState(text.length);
+  const [noise, setNoise] = useState("");
   const frame = useRef(0);
 
   useEffect(() => {
     if (prefersReducedMotion() || !text) {
-      setShown(text);
+      setAt(text.length);
       return;
     }
+    const total = duration ?? Math.min(1400, Math.max(600, 450 + text.length * 45));
     const start = performance.now();
+    let last = -1;
+    setAt(0);
     const step = (now: number) => {
-      const done = Math.min(1, (now - start) / duration);
-      // Each letter settles a little after the one before it, with a short scramble first.
-      const settled = Math.floor(done * text.length * 1.15 - text.length * 0.15);
-      let next = "";
-      for (let i = 0; i < text.length; i++) {
-        const char = text[i];
-        if (i < settled || char === " ") next += char;
-        else if (i < settled + 8) next += randomChar();
-        else next += char === " " ? " " : " ";
+      const done = Math.min(1, (now - start) / total);
+      // Eased, so it starts briskly and settles gently.
+      const eased = 1 - (1 - done) ** 2;
+      setAt(Math.floor(eased * text.length));
+      // The stand-ins change about fifteen times a second, not every frame.
+      const tick = Math.floor((now - start) / 66);
+      if (tick !== last) {
+        last = tick;
+        setNoise(SOFT[Math.floor(Math.random() * SOFT.length)] + SOFT[Math.floor(Math.random() * SOFT.length)]);
       }
-      setShown(next);
       if (done < 1) frame.current = requestAnimationFrame(step);
-      else setShown(text);
+      else setAt(text.length);
     };
     frame.current = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame.current);
   }, [text, duration, replay]);
 
+  const settled = text.slice(0, at);
+  const front = text.slice(at, at + 2);
+  const shownNoise = [...front].map((char, i) => (char === " " ? " " : (noise[i] ?? char))).join("");
   return (
     <Tag className={className}>
       <span className={styles.srOnly}>{text}</span>
-      <span aria-hidden="true">{shown}</span>
+      <span aria-hidden="true">
+        {settled}
+        {front && <span className={styles.settling}>{shownNoise}</span>}
+        {at + 2 < text.length && <span className={styles.waiting}>{text.slice(at + 2)}</span>}
+      </span>
     </Tag>
   );
 }

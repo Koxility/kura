@@ -16,7 +16,7 @@ import ui from "../ui.module.css";
 import styles from "./Home.module.css";
 import { SearchBox, searchQuery } from "./SearchBox";
 import { SeriesGrid } from "./SeriesGrid";
-import { AsciiField } from "../fx/AsciiField";
+import { KanjiAnchor } from "../fx/AsciiBackdrop";
 import { Decode } from "../fx/Decode";
 
 /** Two rows on a wide screen. */
@@ -86,8 +86,8 @@ export function Home() {
   return (
     <>
       <div className={styles.hero}>
-        <AsciiField className={styles.ascii} pulse={site} size={9} />
-        <Decode as="h1" className={styles.title} text="Kura" replay={site} duration={600} />
+        <KanjiAnchor className={styles.ascii} pulse={site} />
+        <Decode as="h1" className={styles.title} text="Kura" replay={site} />
       </div>
       <div className={ui.segmented} role="group" aria-label="Site">
         {enabled.map((option) => (
@@ -119,10 +119,15 @@ export function Home() {
           data-rolling={random.isPending}
           onClick={() => random.mutate()}
         >
+          <span className={styles.label}>Random</span>
           <span className={styles.die} aria-hidden="true">
-            {random.isPending ? "⚂" : "⚄"}
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="4" />
+              <circle cx="8.5" cy="8.5" r="1.3" fill="currentColor" stroke="none" />
+              <circle cx="15.5" cy="15.5" r="1.3" fill="currentColor" stroke="none" />
+              <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" />
+            </svg>
           </span>
-          Random
         </button>
       </SearchBox>
       {random.isError && (

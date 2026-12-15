@@ -216,7 +216,7 @@ export function SeriesPage() {
               </>
             )}
           </p>
-          <Decode as="h1" text={summary.title} duration={900} />
+          <Decode as="h1" text={summary.title} />
           {description && <p className={`${ui.lead} ${styles.description}`}>{description}</p>}
         </div>
       </header>

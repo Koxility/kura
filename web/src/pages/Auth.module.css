@@ -14,7 +14,6 @@
 .form .art {
   height: 210px;
   margin-bottom: -48px;
-  mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
 }
 
 /* The name and its note sit centred above the fields. */

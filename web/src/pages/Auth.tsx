@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { api } from "../api";
 import ui from "../ui.module.css";
 import styles from "./Auth.module.css";
-import { AsciiField } from "../fx/AsciiField";
+import { KanjiAnchor } from "../fx/AsciiBackdrop";
 import { Decode } from "../fx/Decode";
 
 /** First-run setup or login; both take a name and a password. With a mail server set up, the
@@ -43,7 +43,7 @@ function Login({
   return (
     <main className={styles.page}>
       <form className={styles.form} onSubmit={onSubmit}>
-        <AsciiField className={styles.art} size={8} />
+        <KanjiAnchor className={styles.art} />
         <Decode as="h1" text={setup ? "Set up Kura" : "Kura"} />
         <p className={ui.lead}>
           {setup
@@ -127,7 +127,7 @@ function Forgot({ onBack }: { onBack: () => void }) {
   return (
     <main className={styles.page}>
       <form className={styles.form} onSubmit={onSubmit}>
-        <AsciiField className={styles.art} size={8} />
+        <KanjiAnchor className={styles.art} />
         <Decode as="h1" text="Kura" />
         {ask.isSuccess ? (
           <p className={styles.sent} role="status">
