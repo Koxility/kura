@@ -4,6 +4,20 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.9.3] - 2026-12-15
+
+A tidy queue, and covers that are there when you scroll.
+
+### Changed
+
+- **Covers load fast.** AniWorld and SerienStream answer each cover slowly (behind DDoS-Guard) and forbid browsers to keep them, so a genre page fetched every cover anew, on every visit and while scrolling. Kura now fetches each cover once, keeps it in `<data>/covers` (renewed after 30 days) and serves it to browsers that may keep it for a month. As soon as a list of titles is read, Kura fetches its covers ahead, and for a genre also those of the next page, before scrolling gets there. AniWorld covers come as WebP, a quarter smaller. Seen covers show at once; on a first visit the covers further down are there in about 0.7 s instead of several seconds.
+
+### Fixed
+
+- **The episodes of a title in the queue line up again.** Bars, speed, size, state and buttons sit in fixed columns, whatever a row shows. Why a download failed or starts over is one small line under it, no longer a block that pushes everything aside; the whole text is in its tooltip.
+- **Errors no longer carry stream addresses.** ffmpeg named the full stream URL, hundreds of characters long; Kura now keeps only what went wrong, such as `Server returned 403 Forbidden (access denied)`.
+- A download whose stream does not tell its length shows its speed and size without a stuck `0%` and an empty bar.
+
 ## [1.9.2] - 2026-12-15
 
 Trailers that arrive with the title and show in the queue, and a calmer Auto-Sync list.
@@ -539,7 +553,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.9.2...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.9.3...HEAD
+[1.9.3]: https://github.com/Koxility/kura/compare/v1.9.2...v1.9.3
 [1.9.2]: https://github.com/Koxility/kura/compare/v1.9.1...v1.9.2
 [1.9.1]: https://github.com/Koxility/kura/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/Koxility/kura/compare/v1.8.0...v1.9.0

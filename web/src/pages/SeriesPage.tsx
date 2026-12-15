@@ -18,6 +18,7 @@ import {
   siteUrl,
   statusQuery,
   supportedHosters,
+  coverSrc,
 } from "../api";
 import { Check } from "../Check";
 import ui from "../ui.module.css";
@@ -195,12 +196,12 @@ export function SeriesPage() {
 
       {summary.cover_url && (
         <div className={styles.backdrop} aria-hidden="true">
-          <img src={summary.cover_url} alt="" referrerPolicy="no-referrer" />
+          <img src={coverSrc(summary.cover_url)} alt="" referrerPolicy="no-referrer" />
         </div>
       )}
       <header className={styles.header}>
         {summary.cover_url && (
-          <img className={styles.cover} src={summary.cover_url} alt="" referrerPolicy="no-referrer" />
+          <img className={styles.cover} src={coverSrc(summary.cover_url)} alt="" referrerPolicy="no-referrer" />
         )}
         <div>
           <p className={`${ui.muted} ${styles.sources}`}>

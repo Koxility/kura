@@ -91,6 +91,7 @@ fn router(core: Arc<Core>) -> Router {
         .route("/new/{site}", get(latest))
         .route("/new-episodes/{site}", get(new_episodes))
         .route("/calendar/{site}", get(calendar))
+        .route("/cover", get(cover))
         .route("/genres/{site}", get(genres))
         .route("/genres/{site}/{genre}", get(by_genre))
         .route("/random/{site}", get(random))
@@ -1029,7 +1030,7 @@ async fn search(
         (Some(q), _) => {
             let denied = || error(StatusCode::UNAUTHORIZED, "log in first");
             caller(&core, &method, &headers)?.ok_or_else(denied)?;
-            Ok(Json(core.search(&q, query.site).await?).into_response())
+            Ok(Json(ahead(&core, core.search(&q, query.site).await?)).into_response())
         }
         (None, Some(text)) => {
             let who = seerr::seerr_caller(&core, &method, &headers)?;
@@ -1045,7 +1046,7 @@ async fn popular(
     _: Session,
     Path(site): Path<SiteId>,
 ) -> ApiResult<Json<Vec<SeriesSummary>>> {
-    Ok(Json(core.popular(site).await?))
+    Ok(Json(ahead(&core, core.popular(site).await?)))
 }
 
 async fn latest(
@@ -1053,7 +1054,7 @@ async fn latest(
     _: Session,
     Path(site): Path<SiteId>,
 ) -> ApiResult<Json<Vec<SeriesSummary>>> {
-    Ok(Json(core.latest(site).await?))
+    Ok(Json(ahead(&core, core.latest(site).await?)))
 }
 
 async fn new_episodes(
@@ -1096,7 +1097,46 @@ async fn by_genre(
     Path((site, genre)): Path<(SiteId, String)>,
     Query(Page { page }): Query<Page>,
 ) -> ApiResult<Json<Vec<SeriesSummary>>> {
-    Ok(Json(core.by_genre(site, &genre, page).await?))
+    let list = ahead(&core, core.by_genre(site, &genre, page).await?);
+    // The next page's covers too, so they are there before scrolling gets to them.
+    if !list.is_empty() {
+        let core = core.clone();
+        tokio::spawn(async move {
+            if let Ok(next) = core.by_genre(site, &genre, page + 1).await {
+                ahead(&core, next);
+            }
+        });
+    }
+    Ok(Json(list))
+}
+
+/// Starts fetching the covers of a list onto Kura's disk while the browser still reads it.
+fn ahead(core: &Arc<Core>, list: Vec<SeriesSummary>) -> Vec<SeriesSummary> {
+    core.fetch_covers_ahead(list.iter().filter_map(|series| series.cover_url.as_deref()));
+    list
+}
+
+#[derive(Deserialize)]
+struct CoverQuery {
+    url: String,
+}
+
+/// A site's cover through Kura, which keeps it: the sites answer covers slowly and forbid
+/// browsers to keep them. Browsers may keep this answer for a month.
+async fn cover(
+    State(core): App,
+    _: Session,
+    Query(CoverQuery { url }): Query<CoverQuery>,
+) -> ApiResult<Response> {
+    let cover = core.cover(&url).await?;
+    Ok((
+        [
+            (CONTENT_TYPE, cover.content_type),
+            (CACHE_CONTROL, "private, max-age=2592000, immutable"),
+        ],
+        cover.bytes,
+    )
+        .into_response())
 }
 
 async fn random(

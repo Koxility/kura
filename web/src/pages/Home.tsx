@@ -258,7 +258,7 @@ function MoreWhenSeen({
     // Starts loading a little before the end is reached.
     const watcher = new IntersectionObserver(
       (entries) => entries.some((entry) => entry.isIntersecting) && onSeen(),
-      { rootMargin: "600px" },
+      { rootMargin: "1500px" },
     );
     watcher.observe(element);
     return () => watcher.disconnect();

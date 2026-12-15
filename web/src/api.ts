@@ -203,7 +203,9 @@ export interface SeerrSettings {
   tmdb_key_set?: boolean;
 }
 
-export type Schedule = { kind: "every"; minutes: number } | { kind: "daily"; at: string };
+export type Schedule =
+  | { kind: "every"; minutes: number }
+  | { kind: "daily"; at: string };
 
 export interface TitleRef {
   site: Site;
@@ -353,7 +355,6 @@ export interface SyncStatus {
   titles: TrackedTitle[];
 }
 
-
 export interface LibraryRoot {
   id: number;
   name: string;
@@ -382,16 +383,24 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+export async function api<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
     method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    headers:
+      body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new ApiError(data?.error ?? `The request failed (${response.status}).`, response.status);
+    throw new ApiError(
+      data?.error ?? `The request failed (${response.status}).`,
+      response.status,
+    );
   }
   return data as T;
 }
@@ -413,7 +422,9 @@ export const trailersQuery = {
   queryFn: () => api<TrailerTask[]>("/queue/trailers"),
   // Live events keep it current; this catches what they miss while one is on its way.
   refetchInterval: (query: { state: { data?: TrailerTask[] } }) =>
-    query.state.data?.some((task) => task.state === "waiting" || task.state === "downloading")
+    query.state.data?.some(
+      (task) => task.state === "waiting" || task.state === "downloading",
+    )
       ? 5_000
       : false,
 };
@@ -424,7 +435,9 @@ export const jobsQuery = {
   // Live events keep the queue current; this catches what they miss while something is
   // downloading or waiting, e.g. behind a proxy that holds events back.
   refetchInterval: (query: { state: { data?: Job[] } }) =>
-    query.state.data?.some((job) => job.state === "queued" || job.state === "running")
+    query.state.data?.some(
+      (job) => job.state === "queued" || job.state === "running",
+    )
       ? 5_000
       : false,
 };
@@ -470,9 +483,15 @@ export const songsQuery = {
 };
 
 export const sites: Site[] = ["aniworld", "serienstream"];
-export const siteNames: Record<Site, string> = { aniworld: "AniWorld", serienstream: "SerienStream" };
+export const siteNames: Record<Site, string> = {
+  aniworld: "AniWorld",
+  serienstream: "SerienStream",
+};
 /** What a site calls its titles, for headings like "Popular Animes". */
-export const siteNouns: Record<Site, string> = { aniworld: "Animes", serienstream: "Series" };
+export const siteNouns: Record<Site, string> = {
+  aniworld: "Animes",
+  serienstream: "Series",
+};
 
 /** A title's own page on its site. */
 export function siteUrl(site: Site, slug: string): string {
@@ -490,13 +509,19 @@ export const languageNames: Record<Language, string> = {
 export const languages = Object.keys(languageNames) as Language[];
 
 /** A picked language, or the default that applies when none was picked. */
-export const languageLabel = (language: Language | null, defaults?: Defaults | null) => {
+export const languageLabel = (
+  language: Language | null,
+  defaults?: Defaults | null,
+) => {
   const shown = language ?? defaults?.language;
   return shown ? languageNames[shown] : "Default language";
 };
 
 /** A picked provider, or the default that applies when none was picked. */
-export const hosterLabel = (hoster: string | null, defaults?: Defaults | null) => {
+export const hosterLabel = (
+  hoster: string | null,
+  defaults?: Defaults | null,
+) => {
   const shown = hoster ?? defaults?.hoster;
   return shown ? (hosterNames[shown] ?? shown) : "Default provider";
 };
@@ -511,7 +536,8 @@ export const hosterNames: Record<string, string> = {
   doodstream: "Doodstream",
 };
 
-export const seasonName = (season: number) => (season === 0 ? "Films" : `Season ${season}`);
+export const seasonName = (season: number) =>
+  season === 0 ? "Films" : `Season ${season}`;
 
 /** `S01E001`, the same form as in file names. */
 export const episodeCode = (season: number, number: number) =>
@@ -533,4 +559,23 @@ export function formatTime(seconds: number) {
     dateStyle: "medium",
     timeStyle: "short",
   });
+}
+
+/** The sites behind slow covers that browsers may not keep; Kura keeps them instead. */
+const coverHosts = new Set(["aniworld.to", "serienstream.to", "s.to"]);
+
+/** A cover's address: a site's covers through Kura, which keeps them, others as they are. */
+export function coverSrc(url: string): string;
+export function coverSrc(url: string | null | undefined): string | undefined;
+export function coverSrc(url: string | null | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol === "https:" && coverHosts.has(hostname)) {
+      return `/api/v1/cover?url=${encodeURIComponent(url)}`;
+    }
+  } catch {
+    // Not an address; shown as it is.
+  }
+  return url;
 }

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   api,
   episodeCode,
@@ -355,52 +355,44 @@ function GroupRow({
         <ul className={styles.episodes}>
           {trailer && <TrailerRow trailer={trailer} />}
           {jobs.map((job) => (
-            <li key={job.id} className={ui.row}>
-              <span className={`${ui.mono} ${ui.muted}`}>{code(job)}</span>
-              <span className={ui.muted}>{languageLabel(job.language, defaults)}</span>
-              <div className={`${ui.grow} ${styles.message}`}>
-                {job.state === "failed" && job.error && <p className={ui.error}>{job.error}</p>}
-                {/* While running, the error says why the download started over. */}
-                {job.state === "running" && job.error && (
-                  <p className={`${ui.muted} ${ui.small}`}>{job.error}</p>
-                )}
-              </div>
-              {job.state === "running" && !starting(job) && <AsciiBar value={job.progress} />}
-              {job.state === "running" && (
-                <span className={`${ui.mono} ${ui.muted} ${styles.stats}`}>
-                  {starting(job)
-                    ? job.error
-                      ? "Retrying…"
-                      : "Starting…"
-                    : `${job.speed !== undefined ? `${formatBytes(Math.max(0, job.speed))}/s · ` : ""}${
-                        job.bytes !== undefined ? `${formatBytes(job.bytes)} · ` : ""
-                      }${Math.round(job.progress * 100)}%`}
-                </span>
-              )}
-              <span className={stateStyles[job.state] ?? ui.muted}>{stateNames[job.state]}</span>
-              {admin && isActive(job) && (
-                <button
-                  type="button"
-                  className={ui.ghost}
-                  disabled={busy}
-                  aria-label={`Cancel ${group.title} ${code(job)}`}
-                  onClick={() => act([`${job.id}/cancel`])}
-                >
-                  Cancel
-                </button>
-              )}
-              {admin && (job.state === "failed" || job.state === "cancelled") && (
-                <button
-                  type="button"
-                  className={ui.ghost}
-                  disabled={busy}
-                  aria-label={`Retry ${group.title} ${code(job)}`}
-                  onClick={() => act([`${job.id}/retry`])}
-                >
-                  Retry
-                </button>
-              )}
-            </li>
+            <Line
+              key={job.id}
+              code={code(job)}
+              language={languageLabel(job.language, defaults)}
+              // A failed download says why; a running one why it started over.
+              note={
+                (job.state === "failed" || job.state === "running") && job.error
+                  ? { text: tidy(job.error), bad: job.state === "failed" }
+                  : undefined
+              }
+              bar={job.state === "running" && job.progress > 0 ? job.progress : undefined}
+              stats={job.state === "running" ? jobStats(job) : undefined}
+              state={stateNames[job.state]}
+              stateClass={stateStyles[job.state] ?? ui.muted}
+              action={
+                admin && isActive(job) ? (
+                  <button
+                    type="button"
+                    className={ui.ghost}
+                    disabled={busy}
+                    aria-label={`Cancel ${group.title} ${code(job)}`}
+                    onClick={() => act([`${job.id}/cancel`])}
+                  >
+                    Cancel
+                  </button>
+                ) : admin && (job.state === "failed" || job.state === "cancelled") ? (
+                  <button
+                    type="button"
+                    className={ui.ghost}
+                    disabled={busy}
+                    aria-label={`Retry ${group.title} ${code(job)}`}
+                    onClick={() => act([`${job.id}/retry`])}
+                  >
+                    Retry
+                  </button>
+                ) : undefined
+              }
+            />
           ))}
         </ul>
       )}
@@ -427,23 +419,90 @@ function trailerSummary(trailer: TrailerTask): string {
 
 /** The title's trailer, in the place of an episode code. */
 function TrailerRow({ trailer }: { trailer: TrailerTask }) {
-  const looking = trailer.state === "downloading" && trailer.progress === 0;
+  const downloading = trailer.state === "downloading";
   return (
-    <li className={ui.row}>
-      <span className={`${ui.mono} ${ui.muted} ${styles.trailer}`}>Trailer</span>
-      <div className={`${ui.grow} ${styles.message}`}>
-        {trailer.state === "failed" && trailer.error && <p className={ui.error}>{trailer.error}</p>}
-        {trailer.state === "missing" && (
-          <p className={`${ui.muted} ${ui.small}`}>TMDB and MyAnimeList have none for this title.</p>
-        )}
-      </div>
-      {trailer.state === "downloading" && !looking && <AsciiBar value={trailer.progress} />}
-      {trailer.state === "downloading" && (
-        <span className={`${ui.mono} ${ui.muted} ${styles.stats}`}>
-          {looking ? "Looking…" : `${Math.round(trailer.progress * 100)}%`}
-        </span>
-      )}
-      <span className={trailerStyles[trailer.state] ?? ui.muted}>{trailerNames[trailer.state]}</span>
+    <Line
+      code="Trailer"
+      note={
+        trailer.state === "failed" && trailer.error
+          ? { text: tidy(trailer.error), bad: true }
+          : trailer.state === "missing"
+            ? { text: "TMDB and MyAnimeList have none for this title.", bad: false }
+            : undefined
+      }
+      bar={downloading && trailer.progress > 0 ? trailer.progress : undefined}
+      stats={
+        downloading
+          ? trailer.progress > 0
+            ? `${Math.round(trailer.progress * 100)}%`
+            : "Looking…"
+          : undefined
+      }
+      state={trailerNames[trailer.state]}
+      stateClass={trailerStyles[trailer.state] ?? ui.muted}
+    />
+  );
+}
+
+/** Speed, bytes and share of a running download, as far as they are known. */
+function jobStats(job: Job): string {
+  if (starting(job)) return job.error ? "Retrying…" : "Starting…";
+  const parts = [
+    job.speed !== undefined && `${formatBytes(Math.max(0, job.speed))}/s`,
+    job.bytes !== undefined && formatBytes(job.bytes),
+    // Some streams do not say how long they are; then only the bytes count.
+    job.progress > 0 && `${Math.round(job.progress * 100)}%`,
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+/** An error for one line: no stream addresses, which are long and say nothing. */
+function tidy(message: string): string {
+  return message
+    .split(/\s+/)
+    .filter((word) => !/^https?:\/\//.test(word))
+    .join(" ")
+    .replace(/:\s*:/g, ":")
+    .replace(/:\s*$/, "")
+    .trim();
+}
+
+/** One episode or the trailer: every part in a column of its own, so bars, numbers and
+ *  states line up from row to row whatever is shown. A note stays on one line; the whole of
+ *  it is in the tooltip. */
+function Line({
+  code,
+  language,
+  note,
+  bar,
+  stats,
+  state,
+  stateClass,
+  action,
+}: {
+  code: string;
+  language?: string;
+  note?: { text: string; bad: boolean };
+  bar?: number;
+  stats?: string;
+  state: string;
+  stateClass: string;
+  action?: ReactNode;
+}) {
+  return (
+    <li className={styles.line}>
+      <span className={`${ui.mono} ${ui.muted} ${styles.code}`}>{code}</span>
+      <span className={`${ui.muted} ${styles.language}`}>{language}</span>
+      <span
+        className={`${styles.note} ${note?.bad ? ui.bad : ui.muted}`}
+        title={note?.text}
+      >
+        {note?.text}
+      </span>
+      <span className={styles.bar}>{bar !== undefined && <AsciiBar value={bar} />}</span>
+      <span className={`${ui.mono} ${ui.muted} ${styles.stats}`}>{stats}</span>
+      <span className={`${stateClass} ${styles.state}`}>{state}</span>
+      <span className={styles.action}>{action}</span>
     </li>
   );
 }
