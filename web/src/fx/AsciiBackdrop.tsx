@@ -69,21 +69,6 @@ export function KanjiAnchor({ className, pulse }: { className?: string; pulse?: 
   return <div ref={element} className={className} aria-hidden="true" />;
 }
 
-/** The picture whose colours the dust takes on, e.g. a title's cover on its page. */
-let tint: string | null = null;
-
-/** Colours the backdrop's dust with a picture while mounted, as a blurred wash showing
- *  through the characters. */
-export function useBackdropTint(url: string | null | undefined) {
-  useEffect(() => {
-    if (!url) return;
-    tint = url;
-    return () => {
-      if (tint === url) tint = null;
-    };
-  }, [url]);
-}
-
 /**
  * Kura's backdrop over the whole window: faint ASCII dust drifting everywhere, the kanji 蔵
  * wherever a KanjiAnchor sits, a small lens around the pointer that brightens and rewrites
@@ -135,43 +120,6 @@ export function AsciiBackdrop({ dust = true, ascii = true }: { dust?: boolean; a
     let last = 0;
     let visible = !document.hidden;
 
-    // The tint picture, blurred and stretched over the window, as a fill for characters.
-    // Drawing a picture from another site taints the canvas, which only stops reading it back.
-    let tintFor: string | null = null;
-    let tintImage: HTMLImageElement | null = null;
-    let tintFill: CanvasPattern | null = null;
-    function tintPattern(): CanvasPattern | null {
-      if (tint !== tintFor) {
-        tintFor = tint;
-        tintFill = null;
-        tintImage = null;
-        const wanted = tint;
-        if (wanted) {
-          const image = new Image();
-          image.referrerPolicy = "no-referrer";
-          image.onload = () => {
-            if (tintFor === wanted) tintImage = image;
-          };
-          image.src = wanted;
-        }
-      }
-      if (!tintFill && tintImage && context) {
-        const wash = document.createElement("canvas");
-        wash.width = Math.max(1, Math.round(width / 2));
-        wash.height = Math.max(1, Math.round(height / 2));
-        const paint = wash.getContext("2d");
-        if (!paint) return null;
-        const scale = Math.max(wash.width / tintImage.width, wash.height / tintImage.height) * 1.15;
-        const w = tintImage.width * scale;
-        const h = tintImage.height * scale;
-        paint.filter = "blur(18px) saturate(1.7) brightness(1.35)";
-        paint.drawImage(tintImage, (wash.width - w) / 2, (wash.height - h) * 0.3, w, h);
-        tintFill = context.createPattern(wash, "no-repeat");
-        tintFill?.setTransform(new DOMMatrix().scale(2));
-      }
-      return tint ? tintFill : null;
-    }
-
     function layout() {
       if (!element || !context) return;
       width = window.innerWidth;
@@ -186,7 +134,6 @@ export function AsciiBackdrop({ dust = true, ascii = true }: { dust?: boolean; a
       rows = Math.ceil(height / cellH);
       dustChars = new Array(cols * rows).fill(" ");
       for (const anchor of anchors) anchor.mask = undefined;
-      tintFill = null;
     }
 
     /** The kanji, fitted into an anchor's box, as ink per character cell. */
@@ -279,7 +226,6 @@ export function AsciiBackdrop({ dust = true, ascii = true }: { dust?: boolean; a
       if (!still) updateLens();
 
       if (!withAscii.current) return;
-      const tinted = tintPattern();
 
       const groups = new Map<string, number[]>();
       const add = (fill: string, x: number, y: number, char: string) => {
@@ -316,7 +262,7 @@ export function AsciiBackdrop({ dust = true, ascii = true }: { dust?: boolean; a
             const px = x * cellW;
             const drift = fbm(x * 0.05 + time * 0.12, y * 0.11 - time * 0.05);
             const lens = lensAt(px + cellW / 2, py + cellH / 2, time);
-            const level = drift - (tinted ? 0.47 : 0.52) + lens * 0.7 + band * 0.18;
+            const level = drift - 0.52 + lens * 0.7 + band * 0.18;
             if (level <= 0.03 || inkAt(px + cellW / 2, py + cellH / 2)) continue;
             const index = y * cols + x;
             if (lens > 0.35) {
@@ -331,12 +277,9 @@ export function AsciiBackdrop({ dust = true, ascii = true }: { dust?: boolean; a
                   ? `${accent}b0`
                   : lens > 0.25
                     ? `${accent}80`
-                    : tinted
-                      ? // Strongest at the top, like the cover's glow it replaces.
-                        `T${((band > 0.3 ? 0.8 : 0.58) * (1 - Math.min(1, py / height) * 0.6)).toFixed(2)}`
-                      : band > 0.3
-                        ? `${accent}55`
-                        : `${accent}2e`;
+                    : band > 0.3
+                      ? `${accent}55`
+                      : `${accent}2e`;
             add(fill, px, py, dustChars[index]);
           }
         }
@@ -386,15 +329,11 @@ export function AsciiBackdrop({ dust = true, ascii = true }: { dust?: boolean; a
       }
 
       for (const [fill, list] of groups) {
-        // "T" and an opacity: the tint picture, showing through the characters.
-        const picture = fill.startsWith("T") && tinted;
-        context.fillStyle = picture ? tinted : fill;
-        context.globalAlpha = picture ? Number(fill.slice(1)) : 1;
+        context.fillStyle = fill;
         for (let i = 0; i < list.length; i += 3) {
           context.fillText(String.fromCharCode(list[i + 2]), list[i], list[i + 1]);
         }
       }
-      context.globalAlpha = 1;
     }
 
     function loop(now: number) {
