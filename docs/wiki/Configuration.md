@@ -53,7 +53,7 @@ The folders above the file are fixed; see [[Folder Structure|Folder-Structure]].
 
 ### Trailers
 
-On by default. Once the first episode of a title is downloaded, Kura also fetches its trailer into a `trailers` folder next to its seasons (`<Title> [imdbid-…]/trailers/<Title> - Trailer.mkv`), where Jellyfin shows it under Trailers. With a TMDB key (set under Pelagica), the trailer comes from TMDB by the title's IMDb ID, German before English before Japanese; without one, anime get theirs from MyAnimeList (Jikan), only when the name matches exactly. Trailers are downloaded from YouTube with [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the Docker image brings along with Deno, the JavaScript runtime it needs. Running from source, install both yourself, or point `KURA_YTDLP` at yt-dlp. A title whose `trailers` folder has a video is left alone; a failed trailer never holds up the episodes and only leaves a line in the log.
+On by default. Once the first episode of a title is downloaded, Kura also fetches its trailer into a `trailers` folder next to its seasons (`<Title> [imdbid-…]/trailers/<Title> - Trailer.mkv`), where Jellyfin shows it under Trailers. With a TMDB key (set under *Connections → Seerr*), the trailer comes from TMDB by the title's IMDb ID, German before English before Japanese; without one, anime get theirs from MyAnimeList (Jikan), only when the name matches exactly. Trailers are downloaded from YouTube with [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the Docker image brings along with Deno, the JavaScript runtime it needs. Running from source, install both yourself, or point `KURA_YTDLP` at yt-dlp. A title whose `trailers` folder has a video is left alone; a failed trailer never holds up the episodes and only leaves a line in the log.
 
 ### Downloads at the same time
 
@@ -91,7 +91,7 @@ The Auto-Sync page shows, per series, the languages it has, the episodes on disk
 
 **Remove** next to a tracked title takes it off the list until a download of it starts again. Titles can be left out for good by searching under *Exclude titles* or with the checkbox on a title's page; *Include again* brings them back.
 
-## Settings → Jellyfin
+## Settings → Connections → Jellyfin
 
 - **Address**: e.g. `http://192.168.1.10:8096`. Empty switches this off.
 - **API key**: created in Jellyfin under *Dashboard → API Keys*. Once saved, Kura never shows it again, also not in the exported configuration; leave the field empty to keep it. It is kept only while the address stays the same, so a new address needs the key again.
@@ -99,7 +99,7 @@ The Auto-Sync page shows, per series, the languages it has, the episodes on disk
 
 When the queue is empty (nothing queued, nothing downloading), Kura asks Jellyfin once to scan the series folders that got new episodes: a finished season, a batch from Auto-Sync or a single episode. Only those folders are scanned, never the whole library, and several downloads in a row cause one scan, not one each. A failed download stays in the queue and does not hold the scan back. If Jellyfin mounts a library under another path, set **Path in Jellyfin** for that library under *Settings → Library*.
 
-## Settings → AniWorld
+## Settings → Connections → AniWorld
 
 AniWorld can show a browser check (Cloudflare Turnstile) in place of the link to a hoster, and switches it on and off. With the remember-me cookie of your own aniworld.to account, Kura asks for those links as you, logged in; it sends the cookie only with them, one at a time and at least 3 seconds apart, and reads every other page without it. It keeps no password.
 

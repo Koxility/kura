@@ -63,7 +63,7 @@ To find the Kura title for a Jellyfin series, search by its name and compare `im
 
 ## Seerr API for Pelagica
 
-With *Settings → Pelagica* switched on, a TMDB key saved and Jellyfin set up, Kura answers the part of [Seerr](https://github.com/seerr-team/seerr)'s API that [Pelagica](https://github.com/KartoffelChipss/pelagica) uses, under the same `/api/v1`. In Pelagica, Kura's address is the Seerr server. While it is off, these answer `503`.
+With *Settings → Connections → Seerr* switched on, a TMDB key saved and Jellyfin set up, Kura answers the part of [Seerr](https://github.com/seerr-team/seerr)'s API that [Pelagica](https://github.com/KartoffelChipss/pelagica) uses, under the same `/api/v1`. In Pelagica, Kura's address is the Seerr server. While it is off, these answer `503`.
 
 Logging in is Seerr's Jellyfin login: `POST /auth/jellyfin` with `{ username, password }`, checked by Jellyfin, sets the cookie `connect.sid`. That session reaches only these paths; Kura's own API answers it `401`, and Kura's session or API key does not reach these (`403`). Answers are in Seerr's form (camelCase); errors keep Kura's form.
 

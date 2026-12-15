@@ -38,16 +38,23 @@ import styles from "./Settings.module.css";
 type Part = { id: string; title: string };
 type Section = Part & { admin?: boolean; parts?: Part[] };
 
-/** Server settings are for admins; everyone has their own account and theme. Administration
- *  has parts of its own, listed under it in the menu while it is open. */
+/** Server settings are for admins; everyone has their own account and theme. Connections and
+ *  Administration have parts of their own, listed under them in the menu while open. */
 const sections: Section[] = [
   { id: "downloads", title: "Downloads", admin: true },
   { id: "library", title: "Library", admin: true },
   { id: "sites", title: "Sites", admin: true },
   { id: "auto-sync", title: "Auto-Sync", admin: true },
-  { id: "jellyfin", title: "Jellyfin", admin: true },
-  { id: "pelagica", title: "Pelagica", admin: true },
-  { id: "aniworld", title: "AniWorld", admin: true },
+  {
+    id: "connections",
+    title: "Connections",
+    admin: true,
+    parts: [
+      { id: "jellyfin", title: "Jellyfin" },
+      { id: "seerr", title: "Seerr" },
+      { id: "aniworld", title: "AniWorld" },
+    ],
+  },
   { id: "account", title: "Account" },
   { id: "theme", title: "Theme" },
   {
@@ -70,6 +77,9 @@ export function SettingsPage({ user }: { user: User }) {
   const shown = sections.filter((section) => admin || !section.admin);
   // "Users" was the account's own section before 1.4.
   if (params.section === "users") return <Navigate to="/settings/account" replace />;
+  // Jellyfin, Pelagica and AniWorld had sections of their own before 1.9.1.
+  const moved = { jellyfin: "jellyfin", pelagica: "seerr", aniworld: "aniworld" }[params.section ?? ""];
+  if (moved) return <Navigate to={`/settings/connections/${moved}`} replace />;
   const section = shown.find((section) => section.id === params.section) ?? shown[0];
   const part = section.parts?.find((part) => part.id === params.part) ?? section.parts?.[0];
 
@@ -192,7 +202,7 @@ function SettingsForm({
         {section === "sites" && <Sites draft={draft} change={change} />}
         {section === "auto-sync" && <AutoSync draft={draft} change={change} />}
         {section === "jellyfin" && <Jellyfin draft={draft} change={change} />}
-        {section === "pelagica" && <Pelagica draft={draft} change={change} />}
+        {section === "seerr" && <Seerr draft={draft} change={change} />}
         {section === "aniworld" && <AniWorld />}
         {section === "configuration" && (
           <Configuration settings={initial} onImport={(imported) => save.mutate(imported)} />
@@ -291,8 +301,9 @@ function Downloads({ draft, change }: SectionProps) {
       </label>
       <p className={styles.hint}>
         Into a <code>trailers</code> folder next to its seasons, where Jellyfin plays it under
-        Trailers. Found on TMDB when a TMDB key is set under Pelagica, else on MyAnimeList for
-        anime; downloaded from YouTube with yt-dlp, which the Docker image includes.
+        Trailers. Found on TMDB by the title's IMDb ID when a TMDB key is set under Connections
+        → Seerr, else on MyAnimeList for anime; downloaded from YouTube with yt-dlp, which the
+        Docker image includes.
       </p>
       <label className={ui.field}>
         Downloads at the same time
@@ -613,7 +624,7 @@ function Jellyfin({ draft, change }: SectionProps) {
 }
 
 /** Kura as the Seerr server of Pelagica: titles from TMDB, logins and libraries from Jellyfin. */
-function Pelagica({ draft, change }: SectionProps) {
+function Seerr({ draft, change }: SectionProps) {
   const seerr = draft.seerr;
   const set = (part: Partial<Settings["seerr"]>) => change({ seerr: { ...seerr, ...part } });
   const test = useMutation({
