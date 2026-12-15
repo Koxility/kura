@@ -878,6 +878,7 @@ impl Core {
             fresh_link: matches!(err, HosterError::Expired),
             check: matches!(err, HosterError::SiteGate),
         })?;
+        self.note_target(id, target);
         let mut report = |progress: Progress| self.report(id, progress);
         let done = self
             .downloader

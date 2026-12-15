@@ -256,6 +256,7 @@ impl Download for FakeDownload {
             ));
         }
         if stream.url.contains("slow") {
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
             std::future::pending::<()>().await;
         }
         // A real, empty file, so folder lookups see what was downloaded.
@@ -2696,4 +2697,58 @@ async fn pause_drains_workers_and_resume_wakes_the_queue_after_a_batch() {
     s.core.set_queue_paused(false).unwrap();
     states(&s.core, &[Running, Queued, Queued]).await;
     assert_eq!(s.core.update_queue(Cancel, &ids, s.user).unwrap(), 3);
+}
+
+#[tokio::test]
+async fn cancelling_the_last_worker_prunes_only_empty_download_folders() {
+    let s = setup(
+        vec![link(Language::GermanDub, "voe", "https://voe/slow")],
+        3,
+    );
+    s.queue(Selection::Series, Choices::default())
+        .await
+        .unwrap();
+    let jobs = states(&s.core, &[JobState::Running; 3]).await;
+    let series = s.path("main/Lantern Road [imdbid-tt0388629]");
+    let season = series.join("Season 01");
+    assert!(season.is_dir());
+    s.core.cancel(jobs[0].id).unwrap();
+    tokio::task::yield_now().await;
+    assert!(season.exists());
+    let ids = [jobs[1].id, jobs[2].id];
+    s.core
+        .update_queue(kura_domain::QueueAction::Cancel, &ids, s.user)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while series.exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(s.path("main").exists());
+}
+
+#[tokio::test]
+async fn cancellation_preserves_hidden_files_and_other_seasons() {
+    let s = setup(
+        vec![link(Language::GermanDub, "voe", "https://voe/slow")],
+        1,
+    );
+    s.queue(first(), Choices::default()).await.unwrap();
+    let id = states(&s.core, &[JobState::Running]).await[0].id;
+    let series = s.path("main/Lantern Road [imdbid-tt0388629]");
+    let season = series.join("Season 01");
+    std::fs::write(season.join(".keep"), b"keep").unwrap();
+    std::fs::create_dir(series.join("Season 02")).unwrap();
+    s.core.cancel(id).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !s.core.running.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(season.join(".keep")).unwrap(), b"keep");
+    assert!(series.join("Season 02").exists());
 }

@@ -3,6 +3,7 @@ use kura_domain::{EpisodeId, Job, JobState, QueueAction, SiteId};
 use kura_store::NewJob;
 use std::{
     collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::{Arc, MutexGuard, PoisonError},
 };
 use tokio::task::AbortHandle;
@@ -12,16 +13,73 @@ use super::{
     check_picked, downloaded, library_dir, met_the_check,
 };
 
-/// None marks an aborted download whose task has yet to exit.
-pub(super) type Workers = HashMap<i64, Option<AbortHandle>>;
+pub(super) type Workers = HashMap<i64, Worker>;
+
+pub(super) struct Worker {
+    // None until the cancelled task has released its partial file and exited.
+    handle: Option<AbortHandle>,
+    season: Option<PathBuf>,
+}
 
 fn stop(workers: &mut Workers, id: i64) {
-    if let Some(handle) = workers.get_mut(&id).and_then(Option::take) {
+    if let Some(handle) = workers.get_mut(&id).and_then(|worker| worker.handle.take()) {
         handle.abort();
     }
 }
 
 impl Core {
+    // Record the actual target, including old library layouts. A job that never
+    // reaches the downloader cannot leave any directories behind.
+    pub(super) fn note_target(&self, id: i64, target: &Path) {
+        if let Some(worker) = self.running().get_mut(&id) {
+            worker.season = target.parent().map(Path::to_owned);
+        }
+    }
+
+    fn prune_cancelled(&self, season: &Path, workers: &Workers) {
+        if workers
+            .values()
+            .any(|other| other.season.as_deref() == Some(season))
+        {
+            return;
+        }
+        let Some(series) = season.parent() else {
+            return;
+        };
+        let Some(parent) = series.parent() else {
+            return;
+        };
+        let Ok(settings) = self.store.settings() else {
+            return;
+        };
+        let allowed = settings.libraries.iter().any(|lib| {
+            parent == lib.path || (parent == lib.path.join("Series") && !parent.is_symlink())
+        });
+        if !allowed
+            || series.is_symlink()
+            || season.is_symlink()
+            || settings
+                .libraries
+                .iter()
+                .any(|lib| series == lib.path || season == lib.path)
+        {
+            return;
+        }
+        // Never walk a directory tree. rmdir atomically refuses even a single
+        // hidden file, sibling episode, sidecar or another worker's partial.
+        for path in [season, series] {
+            match std::fs::remove_dir(path) {
+                Ok(()) => self.forget_scan(),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) if err.kind() == std::io::ErrorKind::DirectoryNotEmpty => break,
+                Err(err) => {
+                    tracing::warn!("could not remove empty folder {}: {err}", path.display());
+                    break;
+                }
+            }
+        }
+    }
+
     pub fn queue_paused(&self) -> Result<bool> {
         Ok(self.store.queue_paused()?)
     }
@@ -284,7 +342,7 @@ impl Core {
     /// until ffmpeg and its partial file have been dropped.
     fn dispatch(self: &Arc<Self>, parallel: usize) -> Result<bool> {
         let mut running = self.running();
-        if running.values().any(Option::is_none) {
+        if running.values().any(|worker| worker.handle.is_none()) {
             return Ok(false);
         }
         let before = running.len();
@@ -292,7 +350,13 @@ impl Core {
             let Some(job) = self.store.claim_next()? else {
                 break;
             };
-            running.insert(job.id, Some(self.start(job)));
+            running.insert(
+                job.id,
+                Worker {
+                    handle: Some(self.start(job)),
+                    season: None,
+                },
+            );
         }
         if running.len() != before {
             let _ = self.events.send(Event::QueueChanged);
@@ -313,7 +377,10 @@ impl Core {
         tokio::spawn(async move {
             let result = download.await;
             let mut running = core.running();
-            if running.remove(&id).flatten().is_some() {
+            let Some(worker) = running.remove(&id) else {
+                return;
+            };
+            if worker.handle.is_some() {
                 let saved = match result {
                     Ok((job, Ok((path, language)))) => {
                         core.remove_replaced(&job, &path);
@@ -332,7 +399,10 @@ impl Core {
                 }
                 core.changed();
             } else {
-                core.wake.notify_one();
+                if let Some(season) = worker.season {
+                    core.prune_cancelled(&season, &running);
+                }
+                core.changed();
             }
         });
         handle
