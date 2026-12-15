@@ -24,6 +24,7 @@ export function useLiveQueue() {
         pending = undefined;
         client.invalidateQueries({ queryKey: ["queue"] });
         client.invalidateQueries({ queryKey: ["downloaded"] });
+        client.invalidateQueries({ queryKey: ["library"] });
       }, 120);
     };
     const refresh = () => {
@@ -31,6 +32,7 @@ export function useLiveQueue() {
       client.invalidateQueries({ queryKey: ["requests"] });
       // A finished download changes what shows as downloaded.
       client.invalidateQueries({ queryKey: ["downloaded"] });
+      client.invalidateQueries({ queryKey: ["library"] });
     };
     const connect = () => {
       window.clearTimeout(reconnect);

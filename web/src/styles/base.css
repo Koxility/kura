@@ -54,3 +54,39 @@ a {
     0 0 6px var(--bg),
     0 0 12px var(--bg);
 }
+html {
+  scroll-padding-top: 96px;
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+h1,
+h2 {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+button,
+a,
+input,
+select {
+  touch-action: manipulation;
+}
+button svg,
+a svg {
+  flex: none;
+}
+.lucide {
+  stroke-width: 1.85;
+}
+::selection {
+  background: #803f33;
+  color: #fff;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

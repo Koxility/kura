@@ -1,15 +1,135 @@
-.title {
-  margin: 24px 0 28px;
-  text-align: center;
-  font-size: clamp(48px, 9vw, 88px);
-  letter-spacing: -0.05em;
-  line-height: 1;
+.explore {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 40px;
 }
-
-.genre {
-  margin-top: 28px;
+.sources,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-
+.sources {
+  padding: 4px;
+  gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.sources button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--text-2);
+  font: 500 14px var(--font);
+  padding: 0 16px;
+  height: 36px;
+  border-radius: 5px;
+}
+.sources button:hover {
+  color: var(--text);
+}
+.sources button[aria-pressed="true"] {
+  color: var(--text);
+  background: #303033;
+}
+.actions button {
+  height: 46px;
+  font-size: 14px;
+  font-weight: 480;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 840px) {
+  .explore {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 26px;
+  }
+  .explore form {
+    flex-basis: 100%;
+    order: 3;
+  }
+  .sources button {
+    padding-inline: 10px;
+  }
+  .actions button {
+    height: 38px;
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 520px) {
+  .sources {
+    padding: 3px;
+  }
+  .sources button {
+    font-size: 13px;
+    height: 32px;
+    padding-inline: 7px;
+  }
+  .actions {
+    gap: 12px;
+  }
+  .actions button {
+    border: 0;
+    font-size: 13px;
+    padding: 0;
+    gap: 5px;
+  }
+  .actions button svg {
+    width: 15px;
+  }
+}
+@media (max-width: 385px) {
+  .actions button svg {
+    display: none;
+  }
+  .actions {
+    gap: 8px;
+  }
+  .explore {
+    column-gap: 5px;
+  }
+}
+.results {
+  display: flex;
+  justify-content: space-between;
+}
+.results button:first-child {
+  padding-left: 0;
+}
+.query {
+  margin: 20px 0 26px;
+}
+.genres {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 22px;
+}
+.genres button {
+  background: var(--hover);
+  color: var(--text);
+  font: 500 14px var(--font);
+  padding: 12px;
+  text-align: left;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.genres button:hover,
+.genres button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 /* Newest episodes: which episode, language, title, and when on the right. */
 .episode {
   display: grid;

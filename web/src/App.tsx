@@ -1,15 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type FormEvent, lazy, type ReactNode, Suspense, useState } from "react";
-import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
-import {
-  type Account,
-  accountQuery,
-  api,
-  requestsQuery,
-  type Status,
-  statusQuery,
-  type User,
-} from "./api";
+import { Navigate, Route, Routes, useLocation } from "react-router";
+import { type Account, accountQuery, api, type Status, statusQuery, type User } from "./api";
+import { SavedProvider } from "./saved";
+import { SavedPage } from "./pages/SeriesGrid";
+import { Navigation } from "./Navigation";
 import styles from "./App.module.css";
 import { Auth } from "./pages/Auth";
 import { ConfirmEmail } from "./pages/ConfirmEmail";
@@ -22,23 +17,21 @@ import { useLiveQueue } from "./queue/useLiveQueue";
 import { ThemeEffects } from "./ThemeEffects";
 import ui from "./ui.module.css";
 
-const AutoSyncPage = lazy(() => import("./pages/AutoSync").then((m) => ({ default: m.AutoSyncPage })));
-const CalendarPage = lazy(() => import("./pages/Calendar").then((m) => ({ default: m.CalendarPage })));
+const AutoSyncPage = lazy(() =>
+  import("./pages/AutoSync").then((m) => ({ default: m.AutoSyncPage })),
+);
+const CalendarPage = lazy(() =>
+  import("./pages/Calendar").then((m) => ({ default: m.CalendarPage })),
+);
 const LibraryPage = lazy(() => import("./pages/Library").then((m) => ({ default: m.LibraryPage })));
 const Queue = lazy(() => import("./pages/Queue").then((m) => ({ default: m.Queue })));
 const Requests = lazy(() => import("./pages/Requests").then((m) => ({ default: m.Requests })));
-const SeriesPage = lazy(() => import("./pages/SeriesPage").then((m) => ({ default: m.SeriesPage })));
-const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
-
-const pages = [
-  { path: "/", title: "Home" },
-  { path: "/library", title: "Library", admin: true },
-  { path: "/calendar", title: "Calendar" },
-  { path: "/auto-sync", title: "Auto-Sync", admin: true },
-  { path: "/queue", title: "Queue" },
-  { path: "/requests", title: "Request" },
-  { path: "/settings", title: "Settings" },
-];
+const SeriesPage = lazy(() =>
+  import("./pages/SeriesPage").then((m) => ({ default: m.SeriesPage })),
+);
+const SettingsPage = lazy(() =>
+  import("./pages/Settings").then((m) => ({ default: m.SettingsPage })),
+);
 
 export function App() {
   const status = useQuery(statusQuery);
@@ -49,13 +42,23 @@ export function App() {
   if (pathname === "/register") return <Register />;
   // The link that confirms a new email address, likewise.
   if (pathname === "/confirm-email") return <ConfirmEmail />;
-  if (status.isPending) return <p className={styles.centered} role="status">Connecting to Kura…</p>;
+  if (status.isPending)
+    return (
+      <p className={styles.centered} role="status">
+        Connecting to Kura…
+      </p>
+    );
   if (status.isError) {
     return (
       <div className={styles.centered} role="alert">
         <div>
           <p>Kura's server is not answering.</p>
-          <button type="button" className={ui.button} disabled={status.isFetching} onClick={() => status.refetch()}>
+          <button
+            type="button"
+            className={ui.button}
+            disabled={status.isFetching}
+            onClick={() => status.refetch()}
+          >
             Try again
           </button>
         </div>
@@ -78,71 +81,22 @@ function Shell({ status }: { status: Status }) {
   });
   const user = status.user!;
   const admin = user.role === "admin";
-  const requests = useQuery({ ...requestsQuery, enabled: admin });
-  const open = requests.data?.filter((request) => request.state === "open").length ?? 0;
-
   return (
-    <>
-      <header className={styles.bar}>
-        <div className={styles.brand}>
-          <Link to="/" className={styles.wordmark}>
-            Kura
-          </Link>
-          {status.latest_version && (
-            <a
-              className={styles.update}
-              href={`${status.repository}/releases/tag/v${status.latest_version}`}
-              target="_blank"
-              rel="noreferrer"
-              title={`Kura ${status.latest_version} is available`}
-            >
-              Update
-            </a>
-          )}
-        </div>
-        <nav className={styles.nav} aria-label="Main">
-          <div className={styles.links}>
-          {pages
-            .filter((page) => admin || !page.admin)
-            .map((page) => (
-              <NavLink key={page.path} to={page.path} end={page.path === "/"} className={styles.link}>
-                {page.title}
-                {page.path === "/requests" && admin && open > 0 && (
-                  <span className={styles.count} aria-label={`${open} open`}>
-                    {open}
-                  </span>
-                )}
-              </NavLink>
-            ))}
-          </div>
-          <a
-            className={styles.icon}
-            href={status.repository}
-            target="_blank"
-            rel="noreferrer"
-            aria-label="Kura on GitHub"
-          >
-            <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
-            </svg>
-          </a>
-          <span className={styles.user}>{user.name}</span>
-          <button type="button" className={ui.ghost} onClick={() => logout.mutate()}>
-            Logout
-          </button>
-        </nav>
-      </header>
+    <div className={styles.shell}>
+      <Navigation status={status} logout={() => logout.mutate()} />
       <ThemeEffects />
       <main className={styles.main}>
         <EmailPrompt />
         {status.needs_library && admin ? (
           <LibrarySetup suggestedPath={status.suggested_library_path} />
         ) : (
-          <Pages needsLibrary={status.needs_library} user={user} />
+          <SavedProvider key={user.id} userId={user.id}>
+            <Pages needsLibrary={status.needs_library} user={user} />
+          </SavedProvider>
         )}
       </main>
       <Footer status={status} />
-    </>
+    </div>
   );
 }
 
@@ -262,11 +216,17 @@ function Footer({ status }: { status: Status }) {
   const { version, commit } = status;
   return (
     <footer className={styles.footer}>
-      <span>© {new Date().getFullYear()} Koxility</span>
+      <a href={status.repository} target="_blank" rel="noreferrer" aria-label="Kura on GitHub">
+        © {new Date().getFullYear()} Koxility ↗
+      </a>
       {version && (
         <>
           <span aria-hidden="true">·</span>
-          <a href={`${status.repository}/releases/tag/v${version}`} target="_blank" rel="noreferrer">
+          <a
+            href={`${status.repository}/releases/tag/v${version}`}
+            target="_blank"
+            rel="noreferrer"
+          >
             Kura v{version}
           </a>
         </>
@@ -322,9 +282,16 @@ function Pages({ needsLibrary, user }: { needsLibrary: boolean; user: User }) {
         </p>
       )}
       <PageBoundary key={pathname.split("/")[1]}>
-        <Suspense fallback={<p className={ui.notice} role="status">Loading…</p>}>
+        <Suspense
+          fallback={
+            <p className={ui.notice} role="status">
+              Loading…
+            </p>
+          }
+        >
           <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/saved" element={<SavedPage />} />
             <Route path="/series/:site/:slug" element={<SeriesPage />} />
             {user.role === "admin" && (
               <>

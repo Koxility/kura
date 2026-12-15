@@ -1,7 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import { api, type Series, type SeriesSummary, type Site, siteNames } from "../api";
+import { Search } from "lucide-react";
 import { Check } from "../Check";
 import { highlight, prepare, suggest } from "../suggest";
 import ui from "../ui.module.css";
@@ -40,7 +49,11 @@ function catalogQuery(site: Site) {
 
 function seriesQuery(site: Site, slug: string) {
   const path = `/series/${site}/${slug}`;
-  return { queryKey: ["series", site, slug], queryFn: () => api<Series>(path), staleTime: 10 * 60_000 };
+  return {
+    queryKey: ["series", site, slug],
+    queryFn: () => api<Series>(path),
+    staleTime: 10 * 60_000,
+  };
 }
 
 /** The search field with suggestions from the site's full list while typing. A suggestion
@@ -49,14 +62,11 @@ export function SearchBox({
   site,
   term,
   onSearch,
-  children,
 }: {
   site: Site;
   /** The search shown now; the field starts with it. */
   term: string;
   onSearch: (term: string) => void;
-  /** More buttons after "Search". */
-  children?: ReactNode;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -67,7 +77,8 @@ export function SearchBox({
   const [active, setActive] = useState(-1);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const catalog = useQuery(catalogQuery(site));
+  const location = useLocation();
+  const catalog = useQuery({ ...catalogQuery(site), enabled: open });
   const entries = useMemo(() => prepare(catalog.data ?? []), [catalog.data]);
   const typed = draft.trim();
   const found = useMemo(() => suggest(entries, typed, SUGGESTIONS), [entries, typed]);
@@ -98,6 +109,7 @@ export function SearchBox({
   function pick(index: number) {
     setActive(index);
     preload(index);
+    if (index >= 0) document.getElementById(optionId(index))?.scrollIntoView({ block: "nearest" });
   }
 
   function submit(event?: FormEvent<HTMLFormElement>) {
@@ -132,7 +144,12 @@ export function SearchBox({
   return (
     <form role="search" className={styles.search} onSubmit={submit}>
       <div className={styles.field}>
+        <button className={styles.submit} aria-label="Search">
+          <Search size={18} />
+        </button>
+        {!draft && <kbd>/</kbd>}
         <input
+          autoFocus={!!location.state?.search}
           className={ui.input}
           name="q"
           type="search"
@@ -221,8 +238,6 @@ export function SearchBox({
           </button>
         </div>
       </div>
-      <button className={ui.primary}>Search</button>
-      {children}
       <div className={styles.announce} aria-live="polite">
         {shown && !catalog.isPending ? `${found.length} suggestions` : ""}
       </div>

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
+import { Brand } from "../Navigation";
 import { api } from "../api";
 import ui from "../ui.module.css";
 import styles from "./Auth.module.css";
@@ -41,11 +42,12 @@ function Login({
   return (
     <main className={styles.page}>
       <form className={styles.form} onSubmit={onSubmit}>
-        <h1>{setup ? "Set up Kura" : "Kura"}</h1>
+        <Brand />
+        <h1>{setup ? "Set up Kura" : "Welcome back"}</h1>
         <p className={ui.lead}>
           {setup
             ? "Create the admin account. It manages settings and other users."
-            : "Log in to continue."}
+            : "Log in to your media library."}
         </p>
         {setup && (
           <label className={ui.field}>
@@ -124,7 +126,8 @@ function Forgot({ onBack }: { onBack: () => void }) {
   return (
     <main className={styles.page}>
       <form className={styles.form} onSubmit={onSubmit}>
-        <h1>Kura</h1>
+        <Brand />
+        <h1>Reset password</h1>
         {ask.isSuccess ? (
           <p className={styles.sent} role="status">
             {ask.data.message}
