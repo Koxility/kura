@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use kura_domain::{AutoSync, JobState, Language, Library, Role};
+use kura_domain::{AutoSync, EpisodeId, JobState, Language, Library, Role};
 use kura_hosters::HosterError;
 
 use super::*;
@@ -2661,4 +2661,39 @@ async fn pelagicas_link_finds_the_title_before_it_is_requested() {
         s.core.seerr_locate(200).await.unwrap(),
         Located::Site(SiteId::AniWorld, "lantern-road".to_owned())
     );
+}
+
+#[tokio::test]
+async fn pause_drains_workers_and_resume_wakes_the_queue_after_a_batch() {
+    use JobState::{Cancelled, Queued, Running};
+    use kura_domain::QueueAction::{Cancel, RetryCancelled, RetryFailed};
+    let s = setup(
+        vec![link(Language::GermanDub, "voe", "https://voe/slow")],
+        1,
+    );
+    s.queue(Selection::Series, Choices::default())
+        .await
+        .unwrap();
+    let ids: Vec<_> = states(&s.core, &[Running, Queued, Queued])
+        .await
+        .iter()
+        .map(|j| j.id)
+        .collect();
+    s.core.set_queue_paused(true).unwrap();
+    assert_eq!(s.core.jobs().unwrap()[0].state, Running);
+    let mut events = s.core.subscribe();
+    assert_eq!(s.core.update_queue(Cancel, &ids[..2], s.user).unwrap(), 2);
+    assert_eq!(events.try_recv().unwrap(), Event::QueueChanged);
+    assert!(events.try_recv().is_err());
+    states(&s.core, &[Cancelled, Cancelled, Queued]).await;
+    assert_eq!(s.core.update_queue(RetryFailed, &ids, s.user).unwrap(), 0);
+    assert_eq!(
+        s.core.update_queue(RetryCancelled, &ids, s.user).unwrap(),
+        2
+    );
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(s.core.jobs().unwrap().iter().all(|job| job.state == Queued));
+    s.core.set_queue_paused(false).unwrap();
+    states(&s.core, &[Running, Queued, Queued]).await;
+    assert_eq!(s.core.update_queue(Cancel, &ids, s.user).unwrap(), 3);
 }

@@ -188,6 +188,7 @@ async fn settings_and_users_are_for_admins() {
         assert_eq!(server.get(path, &user).await.0, 403, "{path}");
     }
     for path in [
+        "/queue/batch",
         "/queue/clear",
         "/queue/1/cancel",
         "/queue/1/retry",
@@ -202,6 +203,9 @@ async fn settings_and_users_are_for_admins() {
     let denied = server.call(Method::PUT, "/admin/aniworld/token", &user, token);
     assert_eq!(denied.await.0, 403);
     let denied = server.call(Method::DELETE, "/admin/aniworld/token", &user, Value::Null);
+    assert_eq!(denied.await.0, 403);
+    assert_eq!(server.get("/queue/view", &user).await.0, 200);
+    let denied = server.call(Method::PUT, "/queue/pause", &user, json!({"paused": true}));
     assert_eq!(denied.await.0, 403);
     let queue = json!({ "site": "aniworld", "slug": "x", "all": true });
     let denied = server.call(Method::POST, "/queue", &user, queue);
@@ -2158,5 +2162,45 @@ fn names_are_encoded_for_the_search_link() {
     assert_eq!(
         seerr::percent_encode("Frieren: Beyond Journey’s End"),
         "Frieren%3A%20Beyond%20Journey%E2%80%99s%20End"
+    );
+}
+
+#[tokio::test]
+async fn queue_controls_leave_the_original_api_intact() {
+    let server = Server::start().await;
+    assert_eq!(server.get("/queue/view", "").await.0, 401);
+    let admin = server.log_in("/setup", "admin", "correct horse").await;
+    for paused in [true, true, false] {
+        let response = server
+            .call(
+                Method::PUT,
+                "/queue/pause",
+                &admin,
+                json!({ "paused": paused }),
+            )
+            .await;
+        assert_eq!(response.0, 204);
+        assert_eq!(
+            server.get("/queue/view", &admin).await,
+            (200, json!({"paused":paused,"jobs":[]}))
+        );
+        assert_eq!(server.get("/queue", &admin).await, (200, json!([])));
+    }
+    for ids in [vec![], vec![-1], vec![1; kura_core::MOST_EPISODES + 1]] {
+        let body = json!({"action":"cancel", "ids":ids});
+        assert_eq!(
+            server
+                .call(Method::POST, "/queue/batch", &admin, body)
+                .await
+                .0,
+            400
+        );
+    }
+    let body = json!({"action":"retry_failed", "ids":[42]});
+    assert_eq!(
+        server
+            .call(Method::POST, "/queue/batch", &admin, body)
+            .await,
+        (200, json!({"changed":0}))
     );
 }
