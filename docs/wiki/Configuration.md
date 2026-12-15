@@ -114,7 +114,7 @@ Every account changes its name (five times in a row, then it has to wait a littl
 Per account:
 
 - **Background music** (on by default): plays the chosen **Song** on a loop at the chosen **Volume** while Kura is open. Kura ships without songs; admins add MP3s here (at most 20 MB each, named after the file), which stay in the data folder, and every account picks from them. Browsers start sound only after the first click or key on the page.
-- **ASCII background** (off by default): a faint animated scene from [ascii.rest](https://ascii.rest) behind the pages, picked from your own list. Paste the link of any piece (e.g. `https://ascii.rest/aurora-fjord/`) to add it; pieces with colour keep it, washed out. Every piece ships with Kura, so nothing is loaded from ascii.rest.
+- **ASCII background** (on by default): a faint animated scene behind the pages. The default is Kura's own: the kanji 蔵 in drifting ASCII, which brightens around the pointer. You can pick a scene from [ascii.rest](https://ascii.rest) from your own list instead, or switch the background off. Paste the link of any piece (e.g. `https://ascii.rest/aurora-fjord/`) to add it; pieces with colour keep it, washed out. Every piece ships with Kura, so nothing is loaded from ascii.rest.
 - **Readability over the background** (admins, for all accounts): *Frosted glass* (default) softens and dims the picture behind a sheet of glass; *Text halo* keeps the picture sharp and gives letters a dark glow.
 
 ## Settings → Administration (admins)

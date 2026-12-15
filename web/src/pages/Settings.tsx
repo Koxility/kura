@@ -9,6 +9,7 @@ import {
   api,
   hosterNames,
   type Invite,
+  KURA_SCENE,
   type Jellyfin as JellyfinSettings,
   type Language,
   type Library,
@@ -1325,7 +1326,8 @@ function ThemeSection({ admin }: { admin: boolean }) {
         Show a background
       </label>
       <p className={styles.hint}>
-        A faint animated scene behind the pages. Pieces with colour keep it, washed out.
+        A faint animated scene behind the pages. Kura's own, the kanji 蔵 in drifting ASCII,
+        is the default; pieces from ascii.rest keep their colour, washed out.
       </p>
       <AsciiLibrary theme={theme} onChange={set} />
       {admin && <BackdropLook />}
@@ -1469,28 +1471,32 @@ function AsciiLibrary({ theme, onChange }: { theme: Theme; onChange: (part: Part
                 checked={theme.ascii_piece === name}
                 onChange={() => onChange({ ascii_piece: name })}
               />
-              {pieceTitle(name)}
+              {name === KURA_SCENE ? "Kura, the default" : pieceTitle(name)}
             </label>
-            <a
-              className={`${ui.muted} ${styles.link}`}
-              href={`https://ascii.rest/${name}/`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              ascii.rest
-            </a>
-            <button
-              type="button"
-              className={ui.ghost}
-              // The one in use stays, so there is always one to show.
-              disabled={theme.ascii_piece === name}
-              title={theme.ascii_piece === name ? "Pick another one first" : undefined}
-              onClick={() =>
-                onChange({ ascii_library: theme.ascii_library.filter((other) => other !== name) })
-              }
-            >
-              Remove
-            </button>
+            {name !== KURA_SCENE && (
+              <>
+                <a
+                  className={`${ui.muted} ${styles.link}`}
+                  href={`https://ascii.rest/${name}/`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  ascii.rest
+                </a>
+                <button
+                  type="button"
+                  className={ui.ghost}
+                  // The one in use stays, so there is always one to show.
+                  disabled={theme.ascii_piece === name}
+                  title={theme.ascii_piece === name ? "Pick another one first" : undefined}
+                  onClick={() =>
+                    onChange({ ascii_library: theme.ascii_library.filter((other) => other !== name) })
+                  }
+                >
+                  Remove
+                </button>
+              </>
+            )}
           </li>
         ))}
       </ul>

@@ -78,12 +78,13 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const withDust = useRef(dust);
   withDust.current = dust;
-  // While the lens lights up what the pointer is over, hover fills step aside (tokens.css).
+  // While what the pointer is over lights itself up (data-lit), hover fills step aside
+  // (tokens.css).
   useEffect(() => {
-    const on = dust && !prefersReducedMotion() && window.matchMedia("(hover: hover)").matches;
+    const on = !prefersReducedMotion() && window.matchMedia("(hover: hover)").matches;
     document.documentElement.toggleAttribute("data-lens", on);
     return () => document.documentElement.removeAttribute("data-lens");
-  }, [dust]);
+  }, []);
 
   useEffect(() => {
     const element = canvas.current;
@@ -171,7 +172,7 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
      *  is, and tells it where the pointer is inside it, for its spotlight. Called on every
      *  pointer move and scroll, so the light follows the pointer smoothly. */
     function light() {
-      const next = pointer.x > -9000 && withDust.current ? targetAt(pointer.x, pointer.y) : null;
+      const next = pointer.x > -9000 ? targetAt(pointer.x, pointer.y) : null;
       if (next !== target) {
         target?.removeAttribute("data-lit");
         target = next;

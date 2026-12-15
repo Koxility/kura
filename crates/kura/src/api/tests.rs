@@ -633,7 +633,9 @@ async fn every_user_changes_their_own_account() {
     assert_eq!(code, 200);
     assert_eq!(account["email"], Value::Null);
     assert_eq!(account["theme"]["music"], true);
-    assert_eq!(account["theme"]["ascii"], false);
+    // Kura's own scene is every account's background from the start.
+    assert_eq!(account["theme"]["ascii"], true);
+    assert_eq!(account["theme"]["ascii_piece"], "kura");
 
     let taken = json!({ "name": "Admin" });
     assert_eq!(

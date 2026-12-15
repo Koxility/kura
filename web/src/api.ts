@@ -75,6 +75,9 @@ export interface Theme {
   ascii_library: string[];
 }
 
+/** Kura's own scene, drawn by the web app (fx/AsciiBackdrop), not taken from ascii.rest. */
+export const KURA_SCENE = "kura";
+
 /** "glass": frosted glass over the whole window; "halo": a dark glow around text. */
 export type Backdrop = "glass" | "halo";
 

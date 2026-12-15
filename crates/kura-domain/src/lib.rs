@@ -391,8 +391,13 @@ pub struct Theme {
     pub ascii_library: Vec<String>,
 }
 
+/// Kura's own scene: the kanji 蔵 over drifting ASCII dust, drawn by the web app itself
+/// rather than taken from ascii.rest. Every account has it and starts with it.
+pub const KURA_SCENE: &str = "kura";
+
 /// The scenes every account starts with.
-pub const DEFAULT_ASCII_LIBRARY: [&str; 8] = [
+pub const DEFAULT_ASCII_LIBRARY: [&str; 9] = [
+    KURA_SCENE,
     "misty-forest",
     "tokyo-rain",
     "night-coast",
@@ -409,10 +414,21 @@ impl Default for Theme {
             music: true,
             song: None,
             volume: 50,
-            ascii: false,
-            ascii_piece: DEFAULT_ASCII_LIBRARY[0].to_owned(),
+            ascii: true,
+            ascii_piece: KURA_SCENE.to_owned(),
             ascii_library: DEFAULT_ASCII_LIBRARY.map(String::from).to_vec(),
         }
+    }
+}
+
+impl Theme {
+    /// The same theme with Kura's own scene first in its list, for themes saved before it
+    /// existed.
+    pub fn with_kura_scene(mut self) -> Self {
+        if !self.ascii_library.iter().any(|name| name == KURA_SCENE) {
+            self.ascii_library.insert(0, KURA_SCENE.to_owned());
+        }
+        self
     }
 }
 

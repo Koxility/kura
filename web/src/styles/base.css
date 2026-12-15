@@ -73,14 +73,14 @@ a {
   background-color: var(--hover);
   background-image: radial-gradient(
     220px circle at var(--mx, 50%) var(--my, 50%),
-    color-mix(in srgb, var(--accent) 16%, transparent),
+    color-mix(in srgb, var(--accent) 7%, transparent),
     transparent 70%
   );
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 [data-lit="ring"] {
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent),
-    0 0 22px -6px var(--glow);
+    0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent),
+    0 0 18px -8px var(--glow);
 }

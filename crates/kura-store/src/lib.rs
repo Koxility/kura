@@ -207,6 +207,14 @@ CREATE INDEX jobs_visible ON jobs(id) WHERE hidden = 0;
 CREATE INDEX jobs_waiting ON jobs(id) WHERE state = 'queued';
 ";
 
+/// Kura's own ASCII scene becomes every account's background. Saved themes
+/// switch to it, also those that showed no background, since none was the default before.
+/// It joins each list when the theme is read (`Theme::with_kura_scene`).
+const KURA_SCENE_DEFAULT: &str = "
+UPDATE users SET theme = json_set(theme, '$.ascii', json('true'), '$.ascii_piece', 'kura')
+WHERE theme IS NOT NULL AND json_valid(theme);
+";
+
 /// What became of an invite link that someone used to create an account.
 #[derive(Debug, PartialEq)]
 pub enum Redeemed {
@@ -328,6 +336,7 @@ impl Store {
             M::up(PASTED_LINK),
             M::up(SEERR),
             M::up(QUEUE_CONTROL),
+            M::up(KURA_SCENE_DEFAULT),
         ])
         .to_latest(&mut conn)?;
         Ok(Self {
@@ -423,8 +432,9 @@ impl Store {
                         email: row.get(3)?,
                         // Missing fields fall back to the defaults.
                         theme: theme
-                            .and_then(|json| serde_json::from_str(&json).ok())
-                            .unwrap_or_default(),
+                            .and_then(|json| serde_json::from_str::<Theme>(&json).ok())
+                            .unwrap_or_default()
+                            .with_kura_scene(),
                         pending_email: row.get(6)?,
                         ask_email: row.get::<_, Option<String>>(3)?.is_none()
                             && !row.get::<_, bool>(5)?
@@ -2082,6 +2092,45 @@ mod tests {
             (job.state, job.path.as_deref()),
             (JobState::Cancelled, None)
         );
+    }
+
+    #[test]
+    fn a_theme_saved_before_kuras_scene_gets_it_and_keeps_its_choice_of_scene() {
+        let (store, admin) = store_with_admin();
+        let old =
+            r#"{"music":true,"ascii":true,"ascii_piece":"snowfall","ascii_library":["snowfall"]}"#;
+        store
+            .conn()
+            .execute(
+                "UPDATE users SET theme = ?2 WHERE id = ?1",
+                params![admin.id, old],
+            )
+            .unwrap();
+        let theme = store.account(admin.id).unwrap().unwrap().theme;
+        assert_eq!(theme.ascii_library, ["kura", "snowfall"]);
+        assert_eq!(theme.ascii_piece, "snowfall");
+    }
+
+    #[test]
+    fn the_migration_turns_every_saved_theme_to_kuras_scene() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, theme TEXT);
+             INSERT INTO users VALUES (1, '{\"ascii\":false,\"ascii_piece\":\"snowfall\"}');
+             INSERT INTO users VALUES (2, NULL);",
+        )
+        .unwrap();
+        conn.execute_batch(KURA_SCENE_DEFAULT).unwrap();
+        let theme: String = conn
+            .query_row("SELECT theme FROM users WHERE id = 1", [], |row| row.get(0))
+            .unwrap();
+        let theme: Theme = serde_json::from_str(&theme).unwrap();
+        assert!(theme.ascii);
+        assert_eq!(theme.ascii_piece, "kura");
+        let none: Option<String> = conn
+            .query_row("SELECT theme FROM users WHERE id = 2", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(none, None);
     }
 
     #[test]

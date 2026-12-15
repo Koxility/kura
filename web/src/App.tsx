@@ -14,6 +14,7 @@ import {
   accountQuery,
   api,
   type Job,
+  KURA_SCENE,
   type LiveEvent,
   requestsQuery,
   type Status,
@@ -55,10 +56,12 @@ export function App() {
   const status = useQuery(statusQuery);
   const loggedIn = Boolean(status.data?.user);
   const account = useQuery({ ...accountQuery, enabled: loggedIn });
+  const theme = account.data?.theme;
   return (
     <>
-      {/* The person's own theme may draw a background already: then only the kanji shows. */}
-      <AsciiBackdrop dust={!(loggedIn && account.data?.theme?.ascii)} />
+      {/* Kura's own scene is the default background; a scene from ascii.rest, or none, as
+          the person picked, leaves only the kanji. */}
+      <AsciiBackdrop dust={!loggedIn || !account.data || (theme?.ascii === true && theme.ascii_piece === KURA_SCENE)} />
       <Screens />
     </>
   );
