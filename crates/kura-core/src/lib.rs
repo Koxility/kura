@@ -50,6 +50,7 @@ use serde::Serialize;
 pub use sync::{RunReport, SyncStatus, TitleCheck, TrackedTitle, Trigger, Waiting};
 pub use theme::{MOST_MUSIC_BYTES, Music};
 use tokio::sync::{Notify, broadcast};
+pub use trailer::{TrailerState, TrailerTask};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -82,9 +83,6 @@ pub enum CoreError {
     /// TMDB did not answer or refused; the text is shown.
     #[error("{0}")]
     Tmdb(String),
-    /// IMDb did not return usable title metadata.
-    #[error("{0}")]
-    Imdb(String),
     /// The Seerr API for Pelagica is switched off, has no TMDB key, or Jellyfin is not set up.
     #[error("Kura's Seerr API is switched off; an admin turns it on under Settings, Pelagica")]
     SeerrOff,
@@ -115,7 +113,19 @@ pub type Result<T> = std::result::Result<T, CoreError>;
 pub enum Event {
     QueueChanged,
     RequestsChanged,
-    Progress { id: i64, fraction: f64, bytes: u64 },
+    Progress {
+        id: i64,
+        fraction: f64,
+        bytes: u64,
+    },
+    /// A trailer was queued, started or ended: read the trailers again.
+    TrailersChanged,
+    /// How far a title's trailer is, from 0 to 1.
+    TrailerProgress {
+        site: SiteId,
+        slug: String,
+        fraction: f64,
+    },
 }
 
 /// What a download uses when nothing is picked for it.
@@ -707,6 +717,47 @@ impl Core {
         Ok(())
     }
 
+    /// The folder earlier episodes of a series went to, also from older layouts: later
+    /// episodes, and its trailer, join it.
+    pub(crate) fn existing_series_folder(&self, job: &Job) -> Result<Option<PathBuf>> {
+        let jobs = self
+            .store
+            .finished_for(job.episode.site, &job.episode.slug)?;
+        Ok(jobs
+            .iter()
+            .filter_map(|other| downloaded::series_folder(Path::new(other.path.as_deref()?)))
+            .find(|folder| folder.is_dir()))
+    }
+
+    /// The folder a download's episode goes to, `<dir>/<Title> [imdbid-…]`, known before
+    /// anything is downloaded: where the trailer goes as soon as a title is queued.
+    pub(crate) fn series_folder_for(&self, job: &Job) -> Result<PathBuf> {
+        if let Some(existing) = self.existing_series_folder(job)? {
+            return Ok(existing);
+        }
+        let settings = self.store.settings()?;
+        let template = naming::effective_template(&settings);
+        let language = settings
+            .languages
+            .first()
+            .copied()
+            .unwrap_or(Language::GermanDub);
+        let file = target_path(
+            Path::new(&job.dir),
+            &template,
+            job,
+            language,
+            settings.output_format,
+            None,
+        );
+        // `<series>/Season 01/<file>`
+        Ok(file
+            .parent()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(&job.dir)))
+    }
+
     /// Downloads one episode. Languages are tried in order and, within a language, hosters in
     /// order. A language picked for the job replaces the order from the settings; a picked
     /// hoster goes first. Returns the file and its language; the error lists every failed
@@ -729,15 +780,9 @@ impl Core {
         };
         let format = settings.output_format;
         let template = naming::effective_template(&settings);
-        // Later episodes join the folder earlier ones went to, also from older layouts.
-        let jobs = self
-            .store
-            .finished_for(job.episode.site, &job.episode.slug)
+        let existing = self
+            .existing_series_folder(job)
             .map_err(|err| err.to_string())?;
-        let existing = jobs
-            .iter()
-            .filter_map(|other| downloaded::series_folder(Path::new(other.path.as_deref()?)))
-            .find(|folder| folder.is_dir());
         // The name carries the language, which is only known once a link is picked.
         let target = |language| {
             let dir = Path::new(&job.dir);

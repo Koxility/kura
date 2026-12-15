@@ -344,7 +344,7 @@ pub(crate) fn title_key(name: &str) -> String {
 }
 
 /// `tt0388629` from `One Piece [imdbid-tt0388629]`.
-fn folder_imdb_id(name: &str) -> Option<String> {
+pub(crate) fn folder_imdb_id(name: &str) -> Option<String> {
     let start = name.find("[imdbid-")? + "[imdbid-".len();
     let id = name[start..].split(']').next()?;
     (id != "none" && kura_domain::is_imdb_id(id)).then(|| id.to_owned())

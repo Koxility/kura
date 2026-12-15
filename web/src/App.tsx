@@ -17,6 +17,7 @@ import {
   type LiveEvent,
   requestsQuery,
   type Status,
+  type TrailerTask,
   statusQuery,
   type User,
 } from "./api";
@@ -396,6 +397,7 @@ function useLiveQueue() {
     const refresh = () => {
       client.invalidateQueries({ queryKey: ["queue"] });
       client.invalidateQueries({ queryKey: ["requests"] });
+      client.invalidateQueries({ queryKey: ["trailers"] });
       // A finished download changes what shows as downloaded.
       client.invalidateQueries({ queryKey: ["downloaded"] });
     };
@@ -441,6 +443,20 @@ function useLiveQueue() {
       }
       if (event.type === "requests_changed") {
         client.invalidateQueries({ queryKey: ["requests"] });
+        return;
+      }
+      if (event.type === "trailers_changed") {
+        client.invalidateQueries({ queryKey: ["trailers"] });
+        return;
+      }
+      if (event.type === "trailer_progress") {
+        client.setQueryData<TrailerTask[]>(["trailers"], (tasks) =>
+          tasks?.map((task) =>
+            task.site === event.site && task.slug === event.slug
+              ? { ...task, state: "downloading", progress: event.fraction }
+              : task,
+          ),
+        );
         return;
       }
       const now = performance.now();

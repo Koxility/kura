@@ -334,12 +334,8 @@ fn setup(links: Vec<HosterLink>, parallel: u8) -> Setup {
         ],
         Box::new(downloader),
     );
-    // No test reaches IMDb or MyAnimeList or runs a real yt-dlp.
-    core.set_trailer_sources(
-        "http://127.0.0.1:9",
-        "http://127.0.0.1:9",
-        "/nonexistent/yt-dlp",
-    );
+    // No test reaches MyAnimeList or runs a real yt-dlp.
+    core.set_trailer_sources("http://127.0.0.1:9", "/nonexistent/yt-dlp");
     tokio::spawn(core.clone().run());
     Setup {
         core,
@@ -391,7 +387,7 @@ impl Setup {
 
 /// Stand in for yt-dlp. A failed transfer deliberately leaves a video behind,
 /// so a fallback must start in a clean directory to pass.
-fn trailer_program(s: &Setup, fail_imdb: bool) -> PathBuf {
+fn trailer_program(s: &Setup, fail_on: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let program = s.path("yt-dlp");
     let script = r#"#!/bin/sh
@@ -409,15 +405,17 @@ done
 file="$folder/$(printf '%s' "$template" | sed "s/%(ext)s/$ext/")"
 [ ! -e "$file" ]
 printf '%s' "$last" > "$file"
+echo "kura-progress 50 100 NA"
 case "$last" in
-  https://www.imdb.com/*) exit FAIL_IMDB;;
+  *FAIL_ON*) exit 1;;
 esac
 "#;
-    std::fs::write(
-        &program,
-        script.replace("FAIL_IMDB", if fail_imdb { "1" } else { "0" }),
-    )
-    .unwrap();
+    let fail_on = if fail_on.is_empty() {
+        "never-fails"
+    } else {
+        fail_on
+    };
+    std::fs::write(&program, script.replace("FAIL_ON", fail_on)).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     program
 }
@@ -436,33 +434,41 @@ async fn saved_trailer(s: &Setup, id: &str, ext: &str) -> String {
     panic!("no finished trailer at {}", file.display());
 }
 
-fn imdb_page(title: &str) -> String {
-    format!(
-        r#"<script type="application/ld+json">{{"url":"/title/{title}/","trailer":{{"embedUrl":"https://www.imdb.com/video/vi7654321/"}}}}</script>"#
-    )
+/// TMDB with one series for `id`, whose videos are a Japanese and a German trailer.
+fn tmdb_answer(id: &str, path: &str) -> (u16, String) {
+    let route = path.split('?').next().unwrap_or_default();
+    if route == format!("/find/{id}") {
+        (200, r#"{ "tv_results": [ { "id": 77 } ] }"#.to_owned())
+    } else if route == "/tv/77/videos" {
+        (
+            200,
+            r#"{ "results": [
+                { "key": "japanese001", "site": "YouTube", "type": "Trailer", "official": true, "iso_639_1": "ja" },
+                { "key": "german00001", "site": "YouTube", "type": "Trailer", "official": true, "iso_639_1": "de" }
+            ] }"#
+                .to_owned(),
+        )
+    } else {
+        (404, "{}".to_owned())
+    }
 }
 
 #[tokio::test]
-async fn imdb_trailer_uses_the_site_or_manual_id_and_the_actual_series_folder() {
+async fn tmdb_trailer_uses_the_site_or_manual_id_and_the_actual_series_folder() {
     for (slug, id) in [("lantern-road", "tt0388629"), ("no-id", "tt22248376")] {
         let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 2);
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let seen = calls.clone();
         let server = fake_server(move |_, path, _| {
-            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if path == format!("/title/{id}/") {
-                (200, imdb_page(id))
-            } else {
-                (404, String::new())
+            if path.starts_with("/find/") {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
+            tmdb_answer(id, path)
         })
         .await;
         s.core.set_tmdb_url(&server);
-        s.core.set_trailer_sources(
-            &server,
-            &server,
-            trailer_program(&s, false).to_str().unwrap(),
-        );
+        s.core
+            .set_trailer_sources(&server, trailer_program(&s, "").to_str().unwrap());
         let mut settings = s.core.store.settings().unwrap();
         settings.seerr.tmdb_key = "configured".to_owned();
         settings.output_format = OutputFormat::Mp4;
@@ -487,16 +493,24 @@ async fn imdb_trailer_uses_the_site_or_manual_id_and_the_actual_series_folder() 
         states(&s.core, &[JobState::Done, JobState::Done]).await;
         assert_eq!(
             saved_trailer(&s, id, "mp4").await,
-            "https://www.imdb.com/video/vi7654321/"
+            "https://www.youtube.com/watch?v=german00001"
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let shown = s.core.trailer_tasks();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].slug, slug);
+        assert_eq!(shown[0].state, crate::TrailerState::Done);
+        s.core.clear_finished().unwrap();
+        assert!(s.core.trailer_tasks().is_empty());
     }
 }
 
 #[tokio::test]
-async fn disabled_imdb_or_skipped_id_never_asks_imdb_for_a_trailer() {
+async fn without_a_tmdb_key_or_an_imdb_id_only_my_anime_list_is_asked() {
     for (enabled, slug, id) in [
+        // No key: TMDB is not asked although the site knows the ID.
         (false, "lantern-road", "tt0388629"),
+        // A key, but the IMDb ID was skipped.
         (true, "no-id", "none"),
     ] {
         let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
@@ -512,13 +526,9 @@ async fn disabled_imdb_or_skipped_id_never_asks_imdb_for_a_trailer() {
         })
         .await;
         s.core.set_tmdb_url(&server);
-        s.core.set_trailer_sources(
-            &server,
-            &server,
-            trailer_program(&s, false).to_str().unwrap(),
-        );
+        s.core
+            .set_trailer_sources(&server, trailer_program(&s, "").to_str().unwrap());
         let mut settings = s.core.store.settings().unwrap();
-        settings.imdb_trailers = enabled;
         if enabled {
             settings.seerr.tmdb_key = "configured".to_owned();
         }
@@ -542,13 +552,13 @@ async fn disabled_imdb_or_skipped_id_never_asks_imdb_for_a_trailer() {
 }
 
 #[tokio::test]
-async fn imdb_without_a_title_page_falls_back_to_an_exact_my_anime_list_match() {
+async fn the_trailer_starts_when_a_title_is_queued_not_after_its_first_episode() {
     let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
-    let program = trailer_program(&s, false);
+    // Nothing downloads while the queue is paused; the trailer comes all the same.
+    s.core.set_queue_paused(true).unwrap();
     let jikan = fake_server(|_, path, _| {
         if path.starts_with("/anime?") {
             let page = serde_json::json!({ "data": [
-                { "title": "Lantern Road 2", "trailer": { "youtube_id": "wrongtitle0" } },
                 { "title": "Lantern Road", "trailer": { "youtube_id": "lantern0001" } }
             ] });
             (200, page.to_string())
@@ -557,12 +567,66 @@ async fn imdb_without_a_title_page_falls_back_to_an_exact_my_anime_list_match() 
         }
     })
     .await;
-    let imdb = fake_server(|_, _, _| (202, "<html></html>".to_owned())).await;
     s.core
-        .set_trailer_sources(&imdb, &jikan, program.to_str().unwrap());
-    assert!(
-        matches!(s.core.imdb_trailer("tt0388629").await,Err(CoreError::Imdb(message)) if message.contains("202"))
+        .set_trailer_sources(&jikan, trailer_program(&s, "").to_str().unwrap());
+
+    assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
+    assert_eq!(
+        saved_trailer(&s, "tt0388629", "mkv").await,
+        "https://www.youtube.com/watch?v=lantern0001"
     );
+    assert!(s.downloads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_title_without_a_trailer_is_not_asked_again_for_each_episode() {
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = asked.clone();
+    let jikan = fake_server(move |_, _, _| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        (200, r#"{ "data": [] }"#.to_owned())
+    })
+    .await;
+    s.core
+        .set_trailer_sources(&jikan, trailer_program(&s, "").to_str().unwrap());
+
+    let both = Selection::Picked {
+        seasons: Vec::new(),
+        episodes: vec![(1, 1), (1, 2)],
+    };
+    s.queue(both, Choices::default()).await.unwrap();
+    states(&s.core, &[JobState::Done, JobState::Done]).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn tmdb_without_a_trailer_falls_back_to_an_exact_my_anime_list_match() {
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    let program = trailer_program(&s, "");
+    let server = fake_server(|_, path, _| {
+        if path.starts_with("/anime?") {
+            let page = serde_json::json!({ "data": [
+                { "title": "Lantern Road 2", "trailer": { "youtube_id": "wrongtitle0" } },
+                { "title": "Lantern Road", "trailer": { "youtube_id": "lantern0001" } }
+            ] });
+            (200, page.to_string())
+        } else {
+            // TMDB knows the series but has no videos for it.
+            (
+                200,
+                r#"{ "tv_results": [ { "id": 77 } ], "results": [] }"#.to_owned(),
+            )
+        }
+    })
+    .await;
+    s.core.set_tmdb_url(&server);
+    s.core
+        .set_trailer_sources(&server, program.to_str().unwrap());
+    let mut settings = s.core.store.settings().unwrap();
+    settings.seerr.tmdb_key = "configured".into();
+    s.core.store.save_settings(&settings).unwrap();
 
     assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
     states(&s.core, &[JobState::Done]).await;
@@ -574,29 +638,24 @@ async fn imdb_without_a_title_page_falls_back_to_an_exact_my_anime_list_match() 
 }
 
 #[tokio::test]
-async fn a_failed_imdb_trailer_transfer_starts_a_clean_tmdb_fallback() {
+async fn a_failed_tmdb_trailer_transfer_starts_a_clean_my_anime_list_fallback() {
     let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
-    let program = trailer_program(&s, true);
-    let imdb = fake_server(|_, _, _| (200, imdb_page("tt0388629"))).await;
-    let tmdb = fake_server(|_, path, _| {
-        let route = path.split('?').next().unwrap_or_default();
-        match route {
-            "/find/tt0388629" => (200, r#"{ "tv_results": [ { "id": 77 } ] }"#.to_owned()),
-            "/tv/77/videos" => (
-                200,
-                r#"{ "results": [
-                    { "key": "japanese001", "site": "YouTube", "type": "Trailer", "official": true, "iso_639_1": "ja" },
-                    { "key": "german00001", "site": "YouTube", "type": "Trailer", "official": true, "iso_639_1": "de" }
-                ] }"#
-                    .to_owned(),
-            ),
-            _ => (404, "{}".to_owned()),
+    // The German TMDB trailer breaks off and leaves a part behind.
+    let program = trailer_program(&s, "german00001");
+    let server = fake_server(|_, path, _| {
+        if path.starts_with("/anime?") {
+            let page = serde_json::json!({ "data": [
+                { "title": "Lantern Road", "trailer": { "youtube_id": "lantern0001" } }
+            ] });
+            (200, page.to_string())
+        } else {
+            tmdb_answer("tt0388629", path)
         }
     })
     .await;
-    s.core.set_tmdb_url(&tmdb);
+    s.core.set_tmdb_url(&server);
     s.core
-        .set_trailer_sources(&imdb, "http://127.0.0.1:9", program.to_str().unwrap());
+        .set_trailer_sources(&server, program.to_str().unwrap());
     let mut settings = s.core.store.settings().unwrap();
     settings.seerr.tmdb_key = "0123456789abcdef0123456789abcdef".into();
     s.core.store.save_settings(&settings).unwrap();
@@ -606,7 +665,36 @@ async fn a_failed_imdb_trailer_transfer_starts_a_clean_tmdb_fallback() {
 
     assert_eq!(
         saved_trailer(&s, "tt0388629", "mkv").await,
-        "https://www.youtube.com/watch?v=german00001"
+        "https://www.youtube.com/watch?v=lantern0001"
+    );
+}
+
+#[tokio::test]
+async fn auto_sync_fetches_the_trailer_of_a_title_downloaded_before_trailers() {
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    let mut settings = s.core.store.settings().unwrap();
+    settings.trailers = false;
+    s.core.store.save_settings(&settings).unwrap();
+    assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
+    states(&s.core, &[JobState::Done]).await;
+    let folder = s.path("main/Lantern Road [imdbid-tt0388629]/trailers");
+    assert!(!folder.exists());
+
+    let jikan = fake_server(|_, _, _| {
+        let page = serde_json::json!({ "data": [
+            { "title": "Lantern Road", "trailer": { "youtube_id": "lantern0001" } }
+        ] });
+        (200, page.to_string())
+    })
+    .await;
+    s.core
+        .set_trailer_sources(&jikan, trailer_program(&s, "").to_str().unwrap());
+    settings.trailers = true;
+    s.core.store.save_settings(&settings).unwrap();
+    s.core.sync_once().await.unwrap();
+    assert_eq!(
+        saved_trailer(&s, "tt0388629", "mkv").await,
+        "https://www.youtube.com/watch?v=lantern0001"
     );
 }
 
@@ -625,16 +713,14 @@ async fn existing_trailers_and_disabled_downloads_skip_all_sources() {
         }
         let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let seen = called.clone();
-        let server = fake_server(move |_, _, _| {
+        let server = fake_server(move |_, path, _| {
             seen.store(true, std::sync::atomic::Ordering::SeqCst);
-            (200, imdb_page("tt0388629"))
+            tmdb_answer("tt0388629", path)
         })
         .await;
-        s.core.set_trailer_sources(
-            &server,
-            &server,
-            trailer_program(&s, false).to_str().unwrap(),
-        );
+        s.core.set_tmdb_url(&server);
+        s.core
+            .set_trailer_sources(&server, trailer_program(&s, "").to_str().unwrap());
         assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
         states(&s.core, &[JobState::Done]).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -986,7 +1072,7 @@ async fn a_stream_that_fails_is_resolved_again_before_the_next_hoster_is_tried()
                 seen.push(format!("{fraction}"));
             }
             Event::QueueChanged => seen.push("changed".to_owned()),
-            Event::RequestsChanged => {}
+            Event::RequestsChanged | Event::TrailersChanged | Event::TrailerProgress { .. } => {}
         }
     }
     seen.dedup();

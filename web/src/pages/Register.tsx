@@ -53,7 +53,7 @@ export function Register() {
   if (!token || invite.isError) {
     return (
       <main className={styles.page}>
-        <div className={styles.form}>
+        <div className={styles.form} data-lens-ignore>
           <KanjiAnchor className={styles.art} />
         <Decode as="h1" text="Kura" />
           <p className={ui.lead}>
@@ -70,7 +70,7 @@ export function Register() {
 
   return (
     <main className={styles.page}>
-      <form className={styles.form} onSubmit={onSubmit}>
+      <form className={styles.form} data-lens-ignore onSubmit={onSubmit}>
         <KanjiAnchor className={styles.art} />
         <Decode as="h1" text="Kura" />
         <p className={ui.lead}>

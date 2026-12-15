@@ -49,7 +49,7 @@ export function ResetPassword() {
 
   return (
     <main className={styles.page}>
-      <form className={styles.form} onSubmit={onSubmit}>
+      <form className={styles.form} data-lens-ignore onSubmit={onSubmit}>
         <KanjiAnchor className={styles.art} />
         <Decode as="h1" text="Kura" />
         {!token ? (

@@ -34,54 +34,38 @@
   background: var(--text-3);
 }
 
-/* Tracked titles: one card each. */
-.cards {
-  display: grid;
-  gap: 16px;
-  margin: 0;
-  padding: 0;
+/* Tracked titles: one row each, like the titles in the queue. */
+.title {
   list-style: none;
 }
 
-.card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-/* The head opens and closes the card. */
-.head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  width: 100%;
-  padding: 20px 24px;
-  border: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
-  background: transparent;
-  color: var(--text);
-  font: 400 var(--size-m) / 1.5 var(--font);
-  text-align: left;
+/* A row opens with a click anywhere on it. */
+.clickable {
   cursor: pointer;
 }
 
-.head:hover .name {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.chevron {
+.toggle {
   flex: none;
-  width: 14px;
-  padding-top: 2px;
+  align-self: flex-start;
+  width: 24px;
+  padding: 2px 0 0;
+  border: 0;
+  background: transparent;
   color: var(--text-3);
   font-size: var(--size-xs);
+  cursor: pointer;
 }
 
 .name {
   display: block;
-  font-weight: 500;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: 500 var(--size-m) / 1.5 var(--font);
+  text-align: left;
   overflow-wrap: anywhere;
+  cursor: pointer;
 }
 
 .state {
@@ -93,17 +77,12 @@
   white-space: nowrap;
 }
 
-/* Everything below the head lines up with the name, past the chevron. */
-.body {
-  padding: 0 24px 0 50px;
-}
-
 /* Under the name: language, episodes on disk, the site's newest episode. */
 .chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 4px;
 }
 
 .chip {
@@ -123,9 +102,10 @@
   margin: 0 0 12px;
 }
 
+/* The details of an opened title, indented under its name like a title's episodes. */
 .details {
-  padding: 16px 0 20px;
-  border-top: 1px solid var(--line);
+  padding: 12px 0 20px 40px;
+  border-bottom: 1px solid var(--line);
   font-size: var(--size-s);
 }
 
@@ -168,27 +148,18 @@
   margin-top: 20px;
 }
 
-/* Phones: less padding; the state goes under the name and its chips. */
+/* Phones: the state goes under the name and its chips. */
 @media (max-width: 720px) {
   .bar {
     justify-content: center;
   }
 
-  .head {
-    flex-wrap: wrap;
-    padding: 16px;
-  }
-
   .state {
     flex: 0 0 100%;
-    padding-left: 26px;
+    padding-left: 36px;
   }
 
   .details {
-    padding-bottom: 16px;
-  }
-
-  .body {
-    padding: 0 16px 0 42px;
+    padding-left: 0;
   }
 }

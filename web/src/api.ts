@@ -218,8 +218,6 @@ export interface Settings {
   output_format: "mkv" | "mp4";
   /** Each downloaded title also gets its trailer, in a `trailers` folder. */
   trailers: boolean;
-  /** Use IMDb before TMDB and MyAnimeList when a title ID is available. */
-  imdb_trailers: boolean;
   /** `null` uses `naming_template_default`. */
   naming_template: string | null;
   /** Sent by the server: what applies while `naming_template` is null. Ignored on save. */
@@ -371,7 +369,9 @@ export interface Entry {
 export type LiveEvent =
   | { type: "queue_changed" }
   | { type: "requests_changed" }
-  | { type: "progress"; id: number; fraction: number; bytes: number };
+  | { type: "progress"; id: number; fraction: number; bytes: number }
+  | { type: "trailers_changed" }
+  | { type: "trailer_progress"; site: Site; slug: string; fraction: number };
 
 export class ApiError extends Error {
   constructor(
@@ -395,6 +395,28 @@ export async function api<T>(path: string, method = "GET", body?: unknown): Prom
   }
   return data as T;
 }
+
+/** A title's trailer, while it is fetched and for an hour after. */
+export interface TrailerTask {
+  site: Site;
+  slug: string;
+  title: string;
+  state: "waiting" | "downloading" | "done" | "missing" | "failed";
+  /** 0 to 1. */
+  progress: number;
+  error?: string;
+  changed_at: number;
+}
+
+export const trailersQuery = {
+  queryKey: ["trailers"],
+  queryFn: () => api<TrailerTask[]>("/queue/trailers"),
+  // Live events keep it current; this catches what they miss while one is on its way.
+  refetchInterval: (query: { state: { data?: TrailerTask[] } }) =>
+    query.state.data?.some((task) => task.state === "waiting" || task.state === "downloading")
+      ? 5_000
+      : false,
+};
 
 export const jobsQuery = {
   queryKey: ["queue"],

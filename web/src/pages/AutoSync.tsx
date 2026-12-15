@@ -123,7 +123,7 @@ export function AutoSyncPage() {
           Nothing is tracked. A title is tracked once one of its episodes is downloaded.
         </p>
       )}
-      <ul className={styles.cards}>
+      <ul className={ui.list}>
         {tracked.map((title) => (
           <TitleCard
             key={`${title.site}/${title.slug}`}
@@ -310,48 +310,58 @@ function Chips({ title }: { title: TrackedTitle }) {
   );
 }
 
-/** A title on a card of its own: name, language and what is on disk at a glance; a click
- *  shows the site, the last check, the waiting episodes and the actions. Cards with a failed check or
- *  waiting episodes start open. */
+/** A title on a row of its own, like a title in the queue: name, language and what is on
+ *  disk at a glance; a click anywhere on the row shows the site, the last check, the waiting
+ *  episodes and the actions. Every row starts closed. */
 function TitleCard(props: TitleProps) {
   const { title } = props;
   const { tone, short } = state(title);
-  const [open, setOpen] = useState(tone === "bad" || (title.check?.waiting.length ?? 0) > 0);
+  const [open, setOpen] = useState(false);
+  const toggle = () => setOpen(!open);
   return (
-    <li className={styles.card}>
-      <button
-        type="button"
-        className={styles.head}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
+    <li className={styles.title}>
+      {/* The whole row opens and closes the details. */}
+      <div
+        className={`${ui.row} ${styles.clickable}`}
+        data-lens
+        onClick={(event) => {
+          if (!(event.target as HTMLElement).closest("button, a")) toggle();
+        }}
       >
-        <span className={styles.chevron} aria-hidden="true">
+        <button
+          type="button"
+          data-lens-skip
+          className={styles.toggle}
+          aria-expanded={open}
+          aria-label={`${open ? "Hide" : "Show"} the details of ${title.title}`}
+          onClick={toggle}
+        >
           {open ? "▾" : "▸"}
-        </span>
-        <span className={ui.grow}>
-          <span className={styles.name}>{title.title}</span>
+        </button>
+        <div className={ui.grow}>
+          <button type="button" data-lens-skip className={styles.name} onClick={toggle}>
+            {title.title}
+          </button>
           <Chips title={title} />
-        </span>
+        </div>
         <span className={styles.state}>
           <Dot tone={tone} />
           {short}
         </span>
-      </button>
-      <div className={styles.body}>
-        {open && (
-          <div className={styles.details}>
-            <p className={`${ui.muted} ${styles.siteLine}`}>On {siteNames[title.site]}</p>
-            <LastCheck title={title} />
-            <WaitingList title={title} />
-            <div className={styles.detailActions}>
-              <Link to={`/series/${title.site}/${title.slug}`} className={ui.button}>
-                Open title
-              </Link>
-              <RemoveButton {...props} />
-            </div>
-          </div>
-        )}
       </div>
+      {open && (
+        <div className={styles.details}>
+          <p className={`${ui.muted} ${styles.siteLine}`}>On {siteNames[title.site]}</p>
+          <LastCheck title={title} />
+          <WaitingList title={title} />
+          <div className={styles.detailActions}>
+            <Link to={`/series/${title.site}/${title.slug}`} className={ui.button}>
+              Open title
+            </Link>
+            <RemoveButton {...props} />
+          </div>
+        </div>
+      )}
     </li>
   );
 }
