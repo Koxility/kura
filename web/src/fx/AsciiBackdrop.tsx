@@ -201,22 +201,29 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
       };
     }
 
-    /** How much the lens touches a point, 0 to 1: the old dot's glow, measured from the edge
-     *  of the lens's box instead of from one point, so over a target the whole of it lights up
-     *  the way the dot's middle does. The edge wobbles and the inside shimmers. */
+    /** How much the lens touches a point, 0 to 1. Around the pointer: the dot, bright in the
+     *  middle. Around a target: its rim lights up, wild and flickering, a few pixels either
+     *  side of its edge, while its inside keeps only a thin, faint shimmer, so text there
+     *  stays readable. Between the two it blends by the lens's size. */
     function lensAt(x: number, y: number, time: number) {
       if (lensPower < 0.01) return 0;
-      // Distance from the box, never into it: 0 anywhere inside.
-      const dx = Math.max(shape.x - x, 0, x - (shape.x + shape.w));
-      const dy = Math.max(shape.y - y, 0, y - (shape.y + shape.h));
-      const wobble = (noise(x * 0.045 + time * 1.3, y * 0.07 - time) - 0.5) * 18;
-      const d = Math.max(0, Math.hypot(dx, dy) + wobble);
-      if (d > 60) return 0;
-      const glow = Math.exp(-(d * d) / (2 * 18 * 18));
-      // Big boxes shimmer inside, in patches of violet and cyan, as the dot's rim does.
-      const size = Math.min(1, Math.min(shape.w, shape.h) / 60);
-      const shimmer = 1 - size * 0.55 * fbm(x * 0.035 + time * 0.7, y * 0.05 - time * 0.5);
-      return lensPower * glow * shimmer;
+      const right = shape.x + shape.w;
+      const bottom = shape.y + shape.h;
+      const dx = Math.max(shape.x - x, 0, x - right);
+      const dy = Math.max(shape.y - y, 0, y - bottom);
+      const outside = Math.hypot(dx, dy);
+      const wobble = noise(x * 0.06 + time * 1.4, y * 0.09 - time * 1.1) - 0.5;
+      const dot = outside < 60 ? Math.exp(-((outside + wobble * 18) ** 2) / (2 * 18 * 18)) : 0;
+      const blend = Math.min(1, Math.min(shape.w, shape.h) / 40);
+      if (blend === 0) return lensPower * dot;
+      // Signed distance to the edge: below 0 inside.
+      const inside = Math.min(x - shape.x, right - x, y - shape.y, bottom - y);
+      const edge = (outside > 0 ? outside : -inside) + wobble * 8;
+      if (edge > 16) return lensPower * dot * (1 - blend);
+      const flicker = fbm(x * 0.05 + time * 0.9, y * 0.08 - time * 0.7);
+      const rim = Math.exp(-(edge * edge) / (2 * 5 * 5)) * (0.65 + 0.35 * flicker);
+      const fill = edge < 0 ? 0.08 + 0.2 * flicker : 0;
+      return lensPower * (dot * (1 - blend) + Math.max(rim, fill) * blend);
     }
 
     function render(now: number) {
