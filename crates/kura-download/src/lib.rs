@@ -215,7 +215,7 @@ async fn run(
                 }
                 Ok(Some(line)) => {
                     if let Some(message) = error_message(&line) {
-                        error = Some(message.to_owned());
+                        error = Some(message);
                     }
                 }
                 _ => messaging = false,
@@ -252,11 +252,28 @@ async fn run(
 
 /// The text of an error line of ffmpeg's log, without the `[error]` label. Warnings are
 /// not errors.
-fn error_message(line: &str) -> Option<&str> {
+fn error_message(line: &str) -> Option<String> {
     ["[error] ", "[fatal] "].iter().find_map(|label| {
         let (_, message) = line.split_once(label)?;
-        Some(message.trim())
+        Some(without_urls(message.trim()))
     })
+}
+
+/// The message without the stream addresses ffmpeg names: they are long, change with every
+/// try and say nothing to a person. `https://cdn…/master.m3u8?t=…: Server returned 403
+/// Forbidden` becomes `Server returned 403 Forbidden`.
+fn without_urls(message: &str) -> String {
+    let kept: Vec<&str> = message
+        .split_whitespace()
+        .filter(|word| !(word.starts_with("http://") || word.starts_with("https://")))
+        .collect();
+    let text = kept.join(" ");
+    let text = text.trim_start_matches([':', ' ']);
+    if text.is_empty() {
+        "the stream could not be read".to_owned()
+    } else {
+        text.to_owned()
+    }
 }
 
 /// Whether the written file is as long as the stream: the stream states its length, ffmpeg
@@ -344,6 +361,20 @@ impl ProgressParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_addresses_are_left_out_of_messages() {
+        let line = "[hls @ 0x1] [error] https://cdn.example/hls2/master.m3u8?t=abc&s=1: Server returned 403 Forbidden (access denied)";
+        assert_eq!(
+            error_message(line).as_deref(),
+            Some("Server returned 403 Forbidden (access denied)")
+        );
+        assert_eq!(
+            error_message("[error] Failed to open https://x/y.ts").as_deref(),
+            Some("Failed to open")
+        );
+        assert_eq!(error_message("plain line"), None);
+    }
 
     /// Longer than any test download takes.
     const PATIENT: Duration = Duration::from_secs(60);
@@ -652,11 +683,12 @@ progress=end
         assert_eq!(
             error_message(
                 "[in#0 @ 0x55] [error] Error opening input: Server returned 404 Not Found"
-            ),
+            )
+            .as_deref(),
             Some("Error opening input: Server returned 404 Not Found")
         );
         assert_eq!(
-            error_message("[fatal] Error opening input files: Connection timed out"),
+            error_message("[fatal] Error opening input files: Connection timed out").as_deref(),
             Some("Error opening input files: Connection timed out")
         );
         assert_eq!(
