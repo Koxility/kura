@@ -55,7 +55,10 @@ Sites are `aniworld` or `serienstream`; languages are `german_dub`, `german_sub`
 | `POST /requests/{id}/accept` · `POST /requests/{id}/reject` · `POST /requests/{id}/cancel` | admin; cancel: the user who asked | Decide on an open request; a request from Pelagica whose title is on no site (`matched: false`) can only be accepted once a series is assigned |
 | `POST /requests/{id}/match` | admin | `{ site, slug }`: the series an open request is for, e.g. one from Pelagica that Kura did not find (`matched: false`) |
 | `PUT /requests/{id}/picked` | admin | `{ all, seasons, episodes }`: what an open request asks for, before it is accepted |
+| `POST /admin/imdb/test` | admin | Accepts `{ "imdb_id": "tt0388629" }` and returns `{ "trailer_url": "https://www.imdb.com/video/vi…/" }` or `{ "trailer_url": null }`. Invalid IDs return 400 and upstream failures return 502. No download or fallback. |
 | `POST /admin/tmdb/test` | admin | `{ tmdb_key }`: whether TMDB takes the key; empty checks the saved one. The settings show only `seerr: { enabled, tmdb_key: "", tmdb_key_set }` |
+
+In `/settings`, `trailers` controls automatic downloads and `imdb_trailers` selects IMDb as the first source. Both default to true. The lookup test works independently of these settings.
 
 Requests carry `tmdb_id` (a request from Pelagica) and `matched`.
 
