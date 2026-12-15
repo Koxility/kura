@@ -2,17 +2,18 @@
 //! `<series folder>/trailers/<Title> - Trailer.<ext>`.
 //!
 //! Look up a real title ID on IMDb first, then use TMDB or MyAnimeList (YouTube).
-//! All work runs after the episode has been saved. A failed attempt cannot publish
-//! a partial video or block another provider.
+//! The trailer starts as soon as a title is queued, into the folder its episodes will go
+//! to; a saved episode tries again if that first try did not get one. A failed attempt
+//! cannot publish a partial video or block another provider.
 
 mod imdb;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use kura_domain::{Job, OutputFormat, Settings, SiteId};
@@ -30,6 +31,9 @@ const YTDLP: &str = "yt-dlp";
 /// A trailer download stops after this long.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
+/// After a try found no trailer, the same title is asked again only this much later.
+const RETRY_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
+
 /// Files that count as a trailer already there.
 const VIDEOS: [&str; 4] = ["mkv", "mp4", "webm", "m4v"];
 
@@ -37,6 +41,8 @@ const VIDEOS: [&str; 4] = ["mkv", "mp4", "webm", "m4v"];
 /// episodes finishing together start one download, and where to ask.
 pub(crate) struct Trailers {
     busy: Mutex<HashSet<PathBuf>>,
+    /// Folders whose last try found no trailer, and when.
+    tried: Mutex<HashMap<PathBuf, Instant>>,
     imdb: Mutex<String>,
     jikan: Mutex<String>,
     program: Mutex<String>,
@@ -46,6 +52,7 @@ impl Default for Trailers {
     fn default() -> Self {
         Self {
             busy: Mutex::default(),
+            tried: Mutex::default(),
             imdb: Mutex::new(imdb::BASE.to_owned()),
             jikan: Mutex::new(JIKAN_URL.to_owned()),
             program: Mutex::new(std::env::var("KURA_YTDLP").unwrap_or_else(|_| YTDLP.to_owned())),
@@ -60,6 +67,20 @@ impl Trailers {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(series.to_owned())
+    }
+
+    fn tried_lately(&self, series: &Path) -> bool {
+        self.tried
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(series)
+            .is_some_and(|at| at.elapsed() < RETRY_AFTER)
+    }
+
+    fn note_tried(&self, series: &Path) {
+        let mut tried = self.tried.lock().unwrap_or_else(PoisonError::into_inner);
+        tried.retain(|_, at| at.elapsed() < RETRY_AFTER);
+        tried.insert(series.to_owned(), Instant::now());
     }
 
     fn release(&self, series: &Path) {
@@ -85,25 +106,31 @@ impl Trailers {
 }
 
 impl Core {
-    /// After an episode was saved at `episode`: fetches the title's trailer in the
-    /// background, unless trailers are off, its folder has one, or one is on its way.
+    /// After an episode was saved at `episode`: fetches the title's trailer, unless it came
+    /// already when the title was queued. A safety net for that first try.
     pub(crate) fn fetch_trailer(self: &Arc<Self>, job: &Job, episode: &Path) {
+        // `<series>/Season 01/<file>`
+        if let Some(series) = episode.parent().and_then(Path::parent) {
+            self.fetch_trailer_into(job, series.to_owned());
+        }
+    }
+
+    /// Fetches a title's trailer into `<series>/trailers` in the background, unless trailers
+    /// are off, the folder has one, one is on its way, or a try found none a short while
+    /// ago (so the episodes of a title without a trailer do not each ask again).
+    pub(crate) fn fetch_trailer_into(self: &Arc<Self>, job: &Job, series: PathBuf) {
         let Ok(settings) = self.store.settings() else {
             return;
         };
-        if !settings.trailers {
-            return;
-        }
-        // `<series>/Season 01/<file>`
-        let Some(series) = episode.parent().and_then(Path::parent) else {
-            return;
-        };
-        if has_trailer(&series.join("trailers")) || !self.trailers.claim(series) {
+        if !settings.trailers
+            || has_trailer(&series.join("trailers"))
+            || self.trailers.tried_lately(&series)
+            || !self.trailers.claim(&series)
+        {
             return;
         }
         let core = self.clone();
         let job = job.clone();
-        let series = series.to_owned();
         tokio::spawn(async move {
             match core.download_trailer(&job, &series, &settings).await {
                 Ok(path) => tracing::info!(
@@ -111,7 +138,10 @@ impl Core {
                     job.series_title,
                     path.display()
                 ),
-                Err(reason) => tracing::info!("no trailer for {}: {reason}", job.series_title),
+                Err(reason) => {
+                    tracing::info!("no trailer for {}: {reason}", job.series_title);
+                    core.trailers.note_tried(&series);
+                }
             }
             core.trailers.release(&series);
         });

@@ -1,6 +1,8 @@
 //! Requests: users ask, admins accept or reject. Accepted requests are queued as if the
 //! admin had queued them.
 
+use std::sync::Arc;
+
 use kura_domain::{Picked, Request, RequestState, SiteId};
 use kura_store::NewRequest;
 
@@ -53,7 +55,7 @@ impl Core {
 
     /// Queues what the request asks for and returns how many episodes were new. The download
     /// goes to the site's default library, else the main library.
-    pub async fn accept_request(&self, id: i64, admin_id: i64) -> Result<usize> {
+    pub async fn accept_request(self: &Arc<Self>, id: i64, admin_id: i64) -> Result<usize> {
         let unmatched = self
             .store
             .request(id)?

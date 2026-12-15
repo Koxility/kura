@@ -707,6 +707,47 @@ impl Core {
         Ok(())
     }
 
+    /// The folder earlier episodes of a series went to, also from older layouts: later
+    /// episodes, and its trailer, join it.
+    fn existing_series_folder(&self, job: &Job) -> Result<Option<PathBuf>> {
+        let jobs = self
+            .store
+            .finished_for(job.episode.site, &job.episode.slug)?;
+        Ok(jobs
+            .iter()
+            .filter_map(|other| downloaded::series_folder(Path::new(other.path.as_deref()?)))
+            .find(|folder| folder.is_dir()))
+    }
+
+    /// The folder a download's episode goes to, `<dir>/<Title> [imdbid-…]`, known before
+    /// anything is downloaded: where the trailer goes as soon as a title is queued.
+    pub(crate) fn series_folder_for(&self, job: &Job) -> Result<PathBuf> {
+        if let Some(existing) = self.existing_series_folder(job)? {
+            return Ok(existing);
+        }
+        let settings = self.store.settings()?;
+        let template = naming::effective_template(&settings);
+        let language = settings
+            .languages
+            .first()
+            .copied()
+            .unwrap_or(Language::GermanDub);
+        let file = target_path(
+            Path::new(&job.dir),
+            &template,
+            job,
+            language,
+            settings.output_format,
+            None,
+        );
+        // `<series>/Season 01/<file>`
+        Ok(file
+            .parent()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(&job.dir)))
+    }
+
     /// Downloads one episode. Languages are tried in order and, within a language, hosters in
     /// order. A language picked for the job replaces the order from the settings; a picked
     /// hoster goes first. Returns the file and its language; the error lists every failed
@@ -729,15 +770,9 @@ impl Core {
         };
         let format = settings.output_format;
         let template = naming::effective_template(&settings);
-        // Later episodes join the folder earlier ones went to, also from older layouts.
-        let jobs = self
-            .store
-            .finished_for(job.episode.site, &job.episode.slug)
+        let existing = self
+            .existing_series_folder(job)
             .map_err(|err| err.to_string())?;
-        let existing = jobs
-            .iter()
-            .filter_map(|other| downloaded::series_folder(Path::new(other.path.as_deref()?)))
-            .find(|folder| folder.is_dir());
         // The name carries the language, which is only known once a link is picked.
         let target = |language| {
             let dir = Path::new(&job.dir);

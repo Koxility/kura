@@ -116,7 +116,10 @@ impl Candidates {
                         .and_then(Value::as_str)
                 });
             if let Some(kind) = kind {
-                if !kind.eq_ignore_ascii_case("trailer") {
+                // IMDb names the type `amzn1.imdb.video.contenttype.trailer`, its label
+                // `Trailer`.
+                let last = kind.rsplit('.').next().unwrap_or(kind);
+                if !last.eq_ignore_ascii_case("trailer") {
                     self.non_trailers.push(url);
                     continue;
                 }
@@ -215,6 +218,19 @@ mod tests {
         ]}}}}}</script>"#;
         assert_eq!(
             parse(page, "tt0388629").unwrap().as_deref(),
+            Some("https://www.imdb.com/video/vi2/")
+        );
+        let full_ids = page
+            .replace(
+                r#""id":"clip""#,
+                r#""id":"amzn1.imdb.video.contenttype.clip""#,
+            )
+            .replace(
+                r#""id":"trailer""#,
+                r#""id":"amzn1.imdb.video.contenttype.trailer""#,
+            );
+        assert_eq!(
+            parse(&full_ids, "tt0388629").unwrap().as_deref(),
             Some("https://www.imdb.com/video/vi2/")
         );
         let clips_only = page.replace(r#""id":"trailer""#, r#""id":"interview""#);

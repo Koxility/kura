@@ -4,6 +4,19 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+
+- **Trailers from IMDb**, by the title's IMDb ID, before TMDB and MyAnimeList; *Settings → Connections → IMDb* switches it and tests a title. IMDb often answers servers with a bot check (HTTP 202) instead of the page; Kura then goes on to TMDB and MyAnimeList.
+
+### Changed
+
+- **The trailer starts when a title is queued**, into the folder its episodes will go to, instead of after its first episode is downloaded. A finished episode tries again if that first try got none, and a title without a trailer is asked again at most every six hours.
+- The login page keeps the kanji flying in, without the zoom towards you after logging in, and its fields no longer light up under the pointer.
+
+### Fixed
+
+- IMDb trailers were taken for clips: IMDb names the type `amzn1.imdb.video.contenttype.trailer`, which is now read as a trailer.
+
 ## [1.9.1] - 2026-12-15
 
 Smoother ASCII, a login that flies in, and the connections to other services in one place.

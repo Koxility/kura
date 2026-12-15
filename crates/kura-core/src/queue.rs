@@ -121,7 +121,7 @@ impl Core {
     /// running or downloaded are skipped; a finished download whose file is gone is queued
     /// again.
     pub async fn enqueue(
-        &self,
+        self: &Arc<Self>,
         site: SiteId,
         slug: &str,
         selection: Selection,
@@ -197,6 +197,18 @@ impl Core {
         let queued = self.store.enqueue_many(&jobs)?;
         if queued > 0 {
             self.changed();
+            // The trailer starts with the queue, not after the first episode.
+            let first = self.store.jobs()?.into_iter().find(|job| {
+                job.episode.site == site
+                    && job.episode.slug == slug
+                    && job.state == kura_domain::JobState::Queued
+            });
+            if let Some(job) = first {
+                match self.series_folder_for(&job) {
+                    Ok(series) => self.fetch_trailer_into(&job, series),
+                    Err(err) => tracing::warn!("no folder for the trailer of {slug}: {err}"),
+                }
+            }
         }
         Ok(queued)
     }

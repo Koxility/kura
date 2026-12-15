@@ -542,6 +542,68 @@ async fn disabled_imdb_or_skipped_id_never_asks_imdb_for_a_trailer() {
 }
 
 #[tokio::test]
+async fn the_trailer_starts_when_a_title_is_queued_not_after_its_first_episode() {
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    // Nothing downloads while the queue is paused; the trailer comes all the same.
+    s.core.set_queue_paused(true).unwrap();
+    let jikan = fake_server(|_, path, _| {
+        if path.starts_with("/anime?") {
+            let page = serde_json::json!({ "data": [
+                { "title": "Lantern Road", "trailer": { "youtube_id": "lantern0001" } }
+            ] });
+            (200, page.to_string())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    s.core.set_trailer_sources(
+        "http://127.0.0.1:9",
+        &jikan,
+        trailer_program(&s, false).to_str().unwrap(),
+    );
+    let mut settings = s.core.store.settings().unwrap();
+    settings.imdb_trailers = false;
+    s.core.store.save_settings(&settings).unwrap();
+
+    assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
+    assert_eq!(
+        saved_trailer(&s, "tt0388629", "mkv").await,
+        "https://www.youtube.com/watch?v=lantern0001"
+    );
+    assert!(s.downloads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_title_without_a_trailer_is_not_asked_again_for_each_episode() {
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = asked.clone();
+    let jikan = fake_server(move |_, _, _| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        (200, r#"{ "data": [] }"#.to_owned())
+    })
+    .await;
+    s.core.set_trailer_sources(
+        "http://127.0.0.1:9",
+        &jikan,
+        trailer_program(&s, false).to_str().unwrap(),
+    );
+    let mut settings = s.core.store.settings().unwrap();
+    settings.imdb_trailers = false;
+    s.core.store.save_settings(&settings).unwrap();
+
+    let both = Selection::Picked {
+        seasons: Vec::new(),
+        episodes: vec![(1, 1), (1, 2)],
+    };
+    s.queue(both, Choices::default()).await.unwrap();
+    states(&s.core, &[JobState::Done, JobState::Done]).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn imdb_without_a_title_page_falls_back_to_an_exact_my_anime_list_match() {
     let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
     let program = trailer_program(&s, false);
