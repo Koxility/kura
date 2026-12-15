@@ -60,3 +60,8 @@
     flex: 0 0 100%;
   }
 }
+
+/* A row opens with a click anywhere on it. */
+.clickable {
+  cursor: pointer;
+}

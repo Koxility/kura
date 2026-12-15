@@ -20,6 +20,27 @@ interface Anchor {
 
 const anchors = new Set<Anchor>();
 
+/** What the lens wraps itself around: things to click, and rows marked with data-lens. */
+const TARGETS = "[data-lens], a[href], button, summary, label, input, select, textarea, [role=option]";
+/** Where the backdrop cannot show, so the lens stays a dot there. */
+const COVERED = "header, dialog, [data-lens-ignore]";
+
+/** The element under a point the lens should wrap, if any. Parts marked data-lens-skip hand
+ *  over to what holds them, e.g. a title button to its whole row. */
+function targetAt(x: number, y: number): HTMLElement | null {
+  const hit = document.elementFromPoint(x, y);
+  if (!(hit instanceof HTMLElement) || hit.closest(COVERED)) return null;
+  let found = hit.closest<HTMLElement>(TARGETS);
+  while (found?.hasAttribute("data-lens-skip")) {
+    found = found.parentElement?.closest<HTMLElement>(TARGETS) ?? null;
+  }
+  if (!found || (found as HTMLButtonElement).disabled) return null;
+  const box = found.getBoundingClientRect();
+  // A whole page section is no target.
+  if (box.width * box.height > window.innerWidth * window.innerHeight * 0.4) return null;
+  return found;
+}
+
 /** Marks the box the kanji 蔵 is drawn into, by the backdrop. `pulse` plays its decode again. */
 export function KanjiAnchor({ className, pulse }: { className?: string; pulse?: unknown }) {
   const element = useRef<HTMLDivElement>(null);
@@ -77,6 +98,16 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
     let dustChars: string[] = [];
     let pointer = { x: -9999, y: -9999 };
     let lensPower = 0;
+    // The lens around a target: how far it has turned from dot to frame, the frame's box as
+    // it eases towards the target's, its corner radius, when it was entered, and where on
+    // the frame the pointer came in (as a distance along it).
+    let target: HTMLElement | null = null;
+    let morph = 0;
+    let box = { x: 0, y: 0, w: 0, h: 0 };
+    let radius = 0;
+    let since = 0;
+    let entryPoint = { x: 0, y: 0 };
+    let drawn = 0;
     let frame = 0;
     let last = 0;
     let visible = !document.hidden;
@@ -136,11 +167,107 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
       return anchor.mask;
     }
 
-    /** How much the pointer's lens touches a point: 1 at the pointer, gone within ~40 px. */
+    /** Where a point lies along a box's edge, clockwise from its top left, in pixels. */
+    function along(x: number, y: number, b: typeof box) {
+      const left = x - b.x;
+      const top = y - b.y;
+      const right = b.x + b.w - x;
+      const bottom = b.y + b.h - y;
+      const nearest = Math.min(Math.abs(top), Math.abs(right), Math.abs(bottom), Math.abs(left));
+      if (nearest === Math.abs(top)) return Math.max(0, Math.min(b.w, left));
+      if (nearest === Math.abs(right)) return b.w + Math.max(0, Math.min(b.h, top));
+      if (nearest === Math.abs(bottom)) return b.w + b.h + Math.max(0, Math.min(b.w, right));
+      return 2 * b.w + b.h + Math.max(0, Math.min(b.h, bottom));
+    }
+
+    /** Follows the pointer: over a target the dot grows into a frame around it, which draws
+     *  itself both ways round from where the pointer came in, then stays with a faint glow
+     *  inside. Called once a frame. */
+    function updateLens(now: number) {
+      lensPower += ((pointer.x > -9000 ? 1 : 0) - lensPower) * 0.1;
+      const next = pointer.x > -9000 ? targetAt(pointer.x, pointer.y) : null;
+      if (next !== target) {
+        target = next;
+        if (target) {
+          if (morph < 0.05) box = { x: pointer.x, y: pointer.y, w: 0, h: 0 };
+          radius = Math.min(16, parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0);
+          since = now;
+          drawn = 0;
+          entryPoint = { ...pointer };
+        }
+      }
+      morph += ((target ? 1 : 0) - morph) * 0.18;
+      const goal = target
+        ? (() => {
+            const r = target.getBoundingClientRect();
+            return { x: r.left, y: r.top, w: r.width, h: r.height };
+          })()
+        : { x: pointer.x, y: pointer.y, w: 0, h: 0 };
+      const ease = 0.28;
+      box = {
+        x: box.x + (goal.x - box.x) * ease,
+        y: box.y + (goal.y - box.y) * ease,
+        w: box.w + (goal.w - box.w) * ease,
+        h: box.h + (goal.h - box.h) * ease,
+      };
+      // The frame draws itself in 0.6 s, eased.
+      const t = Math.min(1, (now - since) / 600);
+      drawn = target ? 1 - (1 - t) ** 3 : drawn;
+    }
+
+    /** The frame around the lens's target, in ASCII (+---+) a few pixels outside its edge:
+     *  drawn both ways round from where the pointer came in, its two ends flickering until
+     *  they meet, then steady. */
+    function drawFrame(add: (fill: string, x: number, y: number, char: string) => void) {
+      const pad = 7;
+      const b = { x: box.x - pad, y: box.y - pad, w: box.w + pad * 2, h: box.h + pad * 2 };
+      if (b.w < cellW * 3 || b.h < cellH * 2) return;
+      const perimeter = 2 * (b.w + b.h);
+      const reach = (drawn * perimeter) / 2;
+      const alpha = Math.round(Math.min(1, morph) * 255).toString(16).padStart(2, "0");
+      const put = (x: number, y: number, char: string) => {
+        let from = Math.abs(along(x, y, b) - along(entryPoint.x, entryPoint.y, b));
+        from = Math.min(from, perimeter - from);
+        if (from > reach) return;
+        const end = drawn < 1 && reach - from < 26;
+        add(end ? accent2 : `${accent}${alpha}`, x - cellW / 2, y - cellH / 2, end ? randomChar() : char);
+      };
+      const right = b.x + b.w;
+      const bottom = b.y + b.h;
+      const across = Math.max(1, Math.round(b.w / cellW));
+      for (let i = 1; i < across; i++) {
+        const x = b.x + (i * b.w) / across;
+        put(x, b.y, "-");
+        put(x, bottom, "-");
+      }
+      const down = Math.max(1, Math.round(b.h / cellH));
+      for (let i = 1; i < down; i++) {
+        const y = b.y + (i * b.h) / down;
+        put(b.x, y, "|");
+        put(right, y, "|");
+      }
+      put(b.x, b.y, "+");
+      put(right, b.y, "+");
+      put(b.x, bottom, "+");
+      put(right, bottom, "+");
+    }
+
+    /** How much the lens touches a point, 0 to 1: a small dot around the pointer, or the
+     *  frame around what it is over. */
     function lensAt(x: number, y: number) {
       const dx = x - pointer.x;
       const dy = y - pointer.y;
-      return lensPower * Math.exp(-(dx * dx + dy * dy) / (2 * 18 * 18));
+      const dot = lensPower * Math.exp(-(dx * dx + dy * dy) / (2 * 18 * 18)) * (1 - morph);
+      if (morph < 0.02) return dot;
+      // Signed distance to the box's rounded edge: below 0 inside.
+      const r = Math.min(radius, box.w / 2, box.h / 2);
+      const qx = Math.abs(x - (box.x + box.w / 2)) - (box.w / 2 - r);
+      const qy = Math.abs(y - (box.y + box.h / 2)) - (box.h / 2 - r);
+      const edge = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+      if (edge > 24) return dot;
+      // Inside, a faint glow; the frame itself is drawn on top, in box characters.
+      const glow = edge < 0 ? 0.2 : Math.exp(-(edge ** 2) / (2 * 8 * 8)) * 0.12;
+      return Math.max(dot, morph * glow);
     }
 
     function render(now: number) {
@@ -151,7 +278,7 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
       const time = still ? 0 : now / 1000;
       // A soft scan line crosses the window every twelve seconds.
       const scan = still ? -999 : ((time % 12) / 12) * (height + 300) - 150;
-      lensPower += ((pointer.x > -9000 ? 1 : 0) - lensPower) * 0.1;
+      if (!still) updateLens(now);
 
       const groups = new Map<string, number[]>();
       const add = (fill: string, x: number, y: number, char: string) => {
@@ -192,11 +319,11 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
             if (level <= 0.03 || inkAt(px + cellW / 2, py + cellH / 2)) continue;
             const index = y * cols + x;
             if (lens > 0.35) {
-              if (Math.random() < 0.25) dustChars[index] = randomChar();
+              if (Math.random() < 0.12) dustChars[index] = randomChar();
             } else {
               dustChars[index] = DUST[Math.min(DUST.length - 1, Math.floor(level * 2.2 * DUST.length))];
             }
-            const fill = lens > 0.55 ? accent2 : lens > 0.25 ? `${accent}cc` : band > 0.3 ? `${accent}55` : `${accent}2e`;
+            const fill = lens > 0.8 ? accent2 : lens > 0.25 ? `${accent}cc` : band > 0.3 ? `${accent}55` : `${accent}2e`;
             add(fill, px, py, dustChars[index]);
           }
         }
@@ -244,6 +371,8 @@ export function AsciiBackdrop({ dust = true }: { dust?: boolean }) {
           }
         }
       }
+
+      if (!still && morph > 0.02 && target) drawFrame(add);
 
       for (const [fill, list] of groups) {
         context.fillStyle = fill;

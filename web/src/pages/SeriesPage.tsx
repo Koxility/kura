@@ -387,8 +387,14 @@ function SeasonRow({
 
   return (
     <li>
-      <div className={styles.season}>
-        <button type="button" className={styles.seasonToggle} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <div className={styles.season} data-lens>
+        <button
+          type="button"
+          data-lens-skip
+          className={styles.seasonToggle}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
           <span className={styles.chevron} aria-hidden="true">
             {open ? "▾" : "▸"}
           </span>
@@ -402,9 +408,10 @@ function SeasonRow({
           )}
           {!whole && picked > 0 && <span className={ui.muted}>{picked} picked</span>}
         </button>
-        <label className={`${ui.check} ${styles.wholeCheck}`}>
+        <label className={`${ui.check} ${styles.wholeCheck}`} data-lens-skip>
           <span className={styles.wholeLabel}>Whole {season === 0 ? "films" : "season"}</span>
           <input
+            data-lens-skip
             type="checkbox"
             checked={whole}
             aria-label={`${seasonName(season)}, all episodes`}
@@ -420,12 +427,22 @@ function SeasonRow({
           {episodes.data?.map((episode) => {
             const key = `${season}:${episode.number}`;
             return (
-              <li key={episode.number} className={styles.episode}>
+              <li
+                key={episode.number}
+                className={styles.episode}
+                data-lens
+                // A click anywhere on the row picks the episode, as on its name.
+                onClick={(event) => {
+                  if (!(event.target as HTMLElement).closest("label, input, a, button"))
+                    event.currentTarget.querySelector("input")?.click();
+                }}
+              >
                 <span className={styles.status}>
                   {have.has(key) && <Check label={`${episodeCode(season, episode.number)} is downloaded`} />}
                 </span>
-                <label className={`${ui.check} ${ui.grow}`}>
+                <label className={`${ui.check} ${ui.grow}`} data-lens-skip>
                   <input
+                    data-lens-skip
                     type="checkbox"
                     checked={whole || single.includes(key)}
                     disabled={whole}

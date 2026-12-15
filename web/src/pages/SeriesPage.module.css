@@ -242,3 +242,8 @@
   width: 18px;
   margin-right: -6px;
 }
+
+/* An episode row picks its episode with a click anywhere on it. */
+.episode {
+  cursor: pointer;
+}

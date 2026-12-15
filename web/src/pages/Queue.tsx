@@ -237,9 +237,17 @@ function GroupRow({
 
   return (
     <li className={styles.group}>
-      <div className={ui.row}>
+      {/* The whole row opens and closes the episodes; its own buttons keep their jobs. */}
+      <div
+        className={`${ui.row} ${styles.clickable}`}
+        data-lens
+        onClick={(event) => {
+          if (!(event.target as HTMLElement).closest("button, a, input, select")) onToggle();
+        }}
+      >
         <button
           type="button"
+          data-lens-skip
           className={styles.toggle}
           aria-expanded={open}
           aria-label={`${open ? "Hide" : "Show"} the episodes of ${group.title}`}
@@ -248,7 +256,7 @@ function GroupRow({
           {open ? "▾" : "▸"}
         </button>
         <div className={ui.grow}>
-          <button type="button" className={styles.title} onClick={onToggle}>
+          <button type="button" data-lens-skip className={styles.title} onClick={onToggle}>
             {group.title}
           </button>
           <p className={styles.summary} title={status.join(" · ")}>

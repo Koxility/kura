@@ -233,6 +233,7 @@ export function SearchBox({
         />
         <div
           className={styles.panel}
+          data-lens-ignore
           hidden={!shown}
           // Keeps the focus in the field, so a click on a row is not lost to its blur.
           onMouseDown={(event) => event.preventDefault()}
