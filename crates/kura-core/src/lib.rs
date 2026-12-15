@@ -18,7 +18,7 @@ mod sync;
 mod theme;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -733,16 +733,17 @@ impl Core {
         // instead of being skipped as done.
         self.forget_scan();
         let present = self.downloaded_episodes(site, slug, &series.summary.title, Some(imdb_id))?;
-        let jobs = self.store.jobs()?;
-        let gone = |season: u32, number: u32| {
-            jobs.iter().any(|job| {
-                job.state == JobState::Done
-                    && job.episode.site == site
-                    && job.episode.slug == slug
-                    && (job.episode.season, job.episode.number) == (season, number)
-                    && !downloaded::on_disk(job)
-            }) && !present.contains(&(season, number))
-        };
+        let gone: HashSet<_> = self
+            .store
+            .finished_for(site, slug)?
+            .into_iter()
+            .filter_map(|job| {
+                let pair = (job.episode.season, job.episode.number);
+                // A download can finish while the library is being read.
+                (present.binary_search(&pair).is_err() && !downloaded::on_disk(&job))
+                    .then_some(pair)
+            })
+            .collect();
 
         let mut queued = 0;
         for (season, number) in episodes {
@@ -761,7 +762,7 @@ impl Core {
                 dir: &dir,
                 imdb_id: Some(imdb_id),
                 now: auth::now(),
-                replace_done: gone(season, number),
+                replace_done: gone.contains(&(season, number)),
                 replaces: &[],
             };
             // An episode picked twice, alone and with its season, is queued once.
@@ -980,14 +981,12 @@ impl Core {
         let format = settings.output_format;
         let template = naming::effective_template(&settings);
         // Later episodes join the folder earlier ones went to, also from older layouts.
-        let jobs = self.store.jobs().map_err(|err| err.to_string())?;
+        let jobs = self
+            .store
+            .finished_for(job.episode.site, &job.episode.slug)
+            .map_err(|err| err.to_string())?;
         let existing = jobs
             .iter()
-            .filter(|other| {
-                other.state == JobState::Done
-                    && other.episode.site == job.episode.site
-                    && other.episode.slug == job.episode.slug
-            })
             .filter_map(|other| downloaded::series_folder(Path::new(other.path.as_deref()?)))
             .find(|folder| folder.is_dir());
         // The name carries the language, which is only known once a link is picked.

@@ -112,13 +112,10 @@ impl Core {
         title: &str,
         imdb_id: Option<&str>,
     ) -> Result<Vec<Found>> {
-        let jobs = self.store.jobs()?;
-        let ours = jobs.iter().filter(|job| {
-            job.state == JobState::Done && job.episode.site == site && job.episode.slug == slug
-        });
+        let ours = self.store.finished_for(site, slug)?;
         let mut found: Vec<Found> = Vec::new();
         let mut folders: Vec<PathBuf> = Vec::new();
-        for job in ours {
+        for job in &ours {
             let path = job.path.as_deref().map(Path::new);
             // The folder a download went to, even if it matches neither ID nor name.
             if let Some(folder) = path.and_then(series_folder) {

@@ -1298,9 +1298,25 @@ impl Store {
     }
 
     pub fn jobs(&self) -> Result<Vec<Job>> {
+        self.read_jobs("", [])
+    }
+
+    /// Includes cleared downloads. Their files are still part of the library.
+    pub fn finished_for(&self, site: SiteId, slug: &str) -> Result<Vec<Job>> {
+        self.read_jobs(
+            "WHERE site = ?1 AND slug = ?2 AND state = 'done'",
+            [site.as_str(), slug],
+        )
+    }
+
+    fn read_jobs(&self, filter: &str, values: impl rusqlite::Params) -> Result<Vec<Job>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(&format!("SELECT {JOB_COLUMNS} FROM jobs ORDER BY id"))?;
-        let jobs = stmt.query_map([], job)?.collect::<rusqlite::Result<_>>()?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {JOB_COLUMNS} FROM jobs {filter} ORDER BY id"
+        ))?;
+        let jobs = stmt
+            .query_map(values, job)?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(jobs)
     }
 
@@ -1987,6 +2003,21 @@ mod tests {
         assert_eq!((jobs[0].hidden, jobs[1].hidden), (true, false));
         assert_eq!(jobs[0].language, Some(Language::GermanSub));
         assert_eq!((jobs[0].dir.as_str(), jobs[0].queued_at), ("/media", 100));
+
+        let finished = store.finished_for(SiteId::AniWorld, "frieren").unwrap();
+        assert_eq!(finished, jobs[..1]);
+        assert!(
+            store
+                .finished_for(SiteId::SerienStream, "frieren")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .finished_for(SiteId::AniWorld, "other")
+                .unwrap()
+                .is_empty()
+        );
 
         // A cleared download is still done, so it is not queued again.
         assert_eq!(
