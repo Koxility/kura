@@ -14,7 +14,6 @@ import {
   accountQuery,
   api,
   type Job,
-  KURA_SCENE,
   type LiveEvent,
   requestsQuery,
   type Status,
@@ -41,6 +40,7 @@ import ui from "./ui.module.css";
 import { Decode } from "./fx/Decode";
 import { KuraMark } from "./fx/KuraMark";
 import { AsciiBackdrop } from "./fx/AsciiBackdrop";
+import { useAscii, useScene } from "./fx/scene";
 
 const pages = [
   { path: "/", title: "Home" },
@@ -53,15 +53,12 @@ const pages = [
 ];
 
 export function App() {
-  const status = useQuery(statusQuery);
-  const loggedIn = Boolean(status.data?.user);
-  const account = useQuery({ ...accountQuery, enabled: loggedIn });
-  const theme = account.data?.theme;
+  const scene = useScene();
   return (
     <>
-      {/* Kura's own scene is the default background; a scene from ascii.rest, or none, as
-          the person picked, leaves only the kanji. */}
-      <AsciiBackdrop dust={!loggedIn || !account.data || (theme?.ascii === true && theme.ascii_piece === KURA_SCENE)} />
+      {/* Kura's own scene draws the dust; a scene from ascii.rest leaves only the kanji; with
+          the background off, no ASCII at all. What the pointer is over lights up either way. */}
+      <AsciiBackdrop ascii={scene !== "off"} dust={scene === "kura"} />
       <Screens />
     </>
   );
@@ -172,6 +169,7 @@ function Shell({ status }: { status: Status }) {
 /** The 蔵 mark and the name; the name decodes again on hover. */
 function Wordmark() {
   const [hovers, setHovers] = useState(0);
+  const ascii = useAscii();
   return (
     <Link
       to="/"
@@ -179,7 +177,7 @@ function Wordmark() {
       aria-label="Kura"
       onPointerEnter={() => setHovers((count) => count + 1)}
     >
-      <KuraMark size={20} className={styles.mark} />
+      {ascii && <KuraMark size={20} className={styles.mark} />}
       <Decode text="Kura" replay={hovers} />
     </Link>
   );

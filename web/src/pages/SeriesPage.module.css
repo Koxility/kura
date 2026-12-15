@@ -52,6 +52,15 @@
   justify-content: center;
 }
 
+/* Beside the cover, the text reads from the left, in a column of fixed width: content that
+   changes while the page settles (the title writing itself in, the cover loading) never
+   moves the header around. */
+.header > div {
+  flex: 1;
+  min-width: 0;
+  max-width: 720px;
+}
+
 /* Beside the cover, the text reads from the left. */
 .header h1,
 .header p {
@@ -78,8 +87,6 @@
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.97);
-    filter: blur(6px);
   }
 }
 

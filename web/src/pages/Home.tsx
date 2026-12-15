@@ -17,12 +17,14 @@ import styles from "./Home.module.css";
 import { SearchBox, searchQuery } from "./SearchBox";
 import { SeriesGrid } from "./SeriesGrid";
 import { KanjiAnchor } from "../fx/AsciiBackdrop";
+import { useAscii } from "../fx/scene";
 import { Decode } from "../fx/Decode";
 
 /** Two rows on a wide screen. */
 const SHOWN = 12;
 
 export function Home() {
+  const ascii = useAscii();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const status = useQuery(statusQuery);
@@ -85,7 +87,7 @@ export function Home() {
   const hints = (popular.data ?? latest.data ?? []).slice(0, 8).map((series) => series.title);
   return (
     <>
-      <div className={styles.hero}>
+      <div className={styles.hero} data-ascii={ascii}>
         <KanjiAnchor className={styles.ascii} pulse={site} />
         <Decode as="h1" className={styles.title} text="Kura" replay={site} />
       </div>

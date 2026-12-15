@@ -22,6 +22,8 @@ import {
 import { Check } from "../Check";
 import ui from "../ui.module.css";
 import { Decode, Spinner } from "../fx/Decode";
+import { useBackdropTint } from "../fx/AsciiBackdrop";
+import { useScene } from "../fx/scene";
 import styles from "./SeriesPage.module.css";
 
 /** A title with its seasons as a tree. Admins download, users request. */
@@ -32,6 +34,9 @@ export function SeriesPage() {
   const location = useLocation();
   const status = useQuery(statusQuery);
   const admin = status.data?.user?.role === "admin";
+  // With Kura's own scene the dust takes on the cover's colours; otherwise the cover lies
+  // blurred behind the top of the page.
+  const scene = useScene();
   const base = `/series/${site}/${slug}`;
   // Read from the site, which is slow and rarely changes.
   const series = useQuery({
@@ -39,6 +44,7 @@ export function SeriesPage() {
     queryFn: () => api<Series>(base),
     staleTime: 10 * 60_000,
   });
+  useBackdropTint(scene === "kura" ? series.data?.summary.cover_url : null);
   // Only admins may read the settings; users have no Auto-Sync to exclude from.
   const settings = useQuery({ ...settingsQuery, enabled: admin });
   // What is already in a library, by database and by folders on disk.
@@ -193,7 +199,7 @@ export function SeriesPage() {
         </svg>
       </button>
 
-      {summary.cover_url && (
+      {summary.cover_url && scene !== "kura" && (
         <div className={styles.backdrop} aria-hidden="true">
           <img src={summary.cover_url} alt="" referrerPolicy="no-referrer" />
         </div>

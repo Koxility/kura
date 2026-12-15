@@ -75,6 +75,14 @@
 
 /* Decode: the letters at the front are faint and violet, the rest wait unseen. */
 .settling {
+  position: relative;
+  color: transparent;
+}
+
+.settling::after {
+  content: attr(data-glyph);
+  position: absolute;
+  left: 0;
   color: color-mix(in srgb, var(--accent) 70%, transparent);
 }
 

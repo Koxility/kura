@@ -1,5 +1,6 @@
 import { type ElementType, useEffect, useRef, useState } from "react";
 import { prefersReducedMotion } from "./noise";
+import { useAscii } from "./scene";
 import styles from "./fx.module.css";
 
 /** Calm stand-ins for a letter still settling: lowercase, a few marks, nothing loud. */
@@ -28,9 +29,10 @@ export function Decode({
   const [at, setAt] = useState(text.length);
   const [noise, setNoise] = useState("");
   const frame = useRef(0);
+  const ascii = useAscii();
 
   useEffect(() => {
-    if (prefersReducedMotion() || !text) {
+    if (prefersReducedMotion() || !text || !ascii) {
       setAt(text.length);
       return;
     }
@@ -54,17 +56,22 @@ export function Decode({
     };
     frame.current = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame.current);
-  }, [text, duration, replay]);
+  }, [text, duration, replay, ascii]);
 
   const settled = text.slice(0, at);
-  const front = text.slice(at, at + 2);
-  const shownNoise = [...front].map((char, i) => (char === " " ? " " : (noise[i] ?? char))).join("");
+  const front = [...text.slice(at, at + 2)];
   return (
     <Tag className={className}>
       <span className={styles.srOnly}>{text}</span>
+      {/* Every real letter is always in place, so the text wraps as it will in the end and
+          nothing around it moves; the stand-ins are drawn over their letters. */}
       <span aria-hidden="true">
         {settled}
-        {front && <span className={styles.settling}>{shownNoise}</span>}
+        {front.map((char, i) => (
+          <span key={i} className={styles.settling} data-glyph={char === " " ? " " : (noise[i] ?? char)}>
+            {char}
+          </span>
+        ))}
         {at + 2 < text.length && <span className={styles.waiting}>{text.slice(at + 2)}</span>}
       </span>
     </Tag>
@@ -76,11 +83,18 @@ const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 /** A braille spinner and what is loading, for anything that takes a moment. */
 export function Spinner({ label = "Loading", className }: { label?: string; className?: string }) {
   const [index, setIndex] = useState(0);
+  const ascii = useAscii();
   useEffect(() => {
-    if (prefersReducedMotion()) return;
+    if (prefersReducedMotion() || !ascii) return;
     const timer = setInterval(() => setIndex((i) => (i + 1) % SPIN.length), 80);
     return () => clearInterval(timer);
-  }, []);
+  }, [ascii]);
+  if (!ascii)
+    return (
+      <p className={className ? `${styles.spinner} ${className}` : styles.spinner} role="status">
+        {label}…
+      </p>
+    );
   return (
     <p className={className ? `${styles.spinner} ${className}` : styles.spinner} role="status">
       <span className={styles.spin} aria-hidden="true">
@@ -96,6 +110,8 @@ const EIGHTHS = " ▏▎▍▌▋▊▉";
 
 /** Progress drawn in block characters, to the eighth of a cell: `██████▋░░░░`. */
 export function AsciiBar({ value, cells = 22 }: { value: number; cells?: number }) {
+  const ascii = useAscii();
+  if (!ascii) return null;
   const exact = Math.max(0, Math.min(1, value)) * cells;
   const full = Math.floor(exact);
   const part = EIGHTHS[Math.floor((exact - full) * 8)].trim();

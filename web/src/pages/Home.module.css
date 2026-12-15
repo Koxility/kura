@@ -8,6 +8,16 @@
   isolation: isolate;
 }
 
+/* Without ASCII, the wordmark alone, as before. */
+.hero[data-ascii="false"] {
+  height: auto;
+  margin: 24px 0 28px;
+}
+
+.hero[data-ascii="false"] .title {
+  text-shadow: none;
+}
+
 .hero .ascii {
   position: absolute;
   z-index: -1;
