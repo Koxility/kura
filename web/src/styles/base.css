@@ -79,7 +79,7 @@ a svg {
   stroke-width: 1.85;
 }
 ::selection {
-  background: #803f33;
+  background: #4d407d;
   color: #fff;
 }
 @media (prefers-reduced-motion: reduce) {

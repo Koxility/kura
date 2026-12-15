@@ -638,3 +638,15 @@
   max-width: 48ch;
   margin: 0 auto 22px;
 }
+.empty h2 + a,
+.empty h2 + button {
+  margin-top: 14px;
+}
+.subtitle {
+  margin: 8px 0 24px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.subtitle a {
+  color: var(--accent);
+}

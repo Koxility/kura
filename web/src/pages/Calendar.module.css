@@ -1,9 +1,7 @@
-/* Monday to Sunday, like AniWorld; stays in reach while the days scroll by. No strip behind
-   it, only the buttons, and those are solid, with or without a background theme, so the days
-   never show through them. */
 .week {
   position: sticky;
-  top: 56px;
+  top: 70px;
+  background: var(--bg);
   z-index: 1;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -49,7 +47,7 @@
 
 /* Each day under its own heading; the sticky week bar stays clear of it. */
 .day {
-  scroll-margin-top: 128px;
+  scroll-margin-top: 62px;
   margin-top: 40px;
 }
 
@@ -81,15 +79,19 @@
   font-weight: 500;
 }
 
-/* One line; what does not fit fades out on the right. Short titles never reach the fade. */
-.title {
-  /* The card's full width, so the fade sits at its edge and not at the end of a short title. */
-  width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+.weekday strong {
+  display: block;
+  font-size: 17px;
+  font-weight: 550;
+  margin-top: 2px;
 }
-
+.title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 /* Under the cover: out-mark, episode, language, time. On one line; only with many languages
    the time moves to a second line, still on the right. */
 .meta {
@@ -129,9 +131,9 @@
   white-space: nowrap;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 940px) {
   .week {
-    top: 92px;
+    top: 60px;
   }
 
   .long {
@@ -143,6 +145,6 @@
   }
 
   .day {
-    scroll-margin-top: 160px;
+    scroll-margin-top: 62px;
   }
 }

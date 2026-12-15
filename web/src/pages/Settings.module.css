@@ -1,43 +1,34 @@
-/* The section list sits to the left of the settings, both centred on the page. */
 .layout {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 600px);
-  gap: 48px;
-  justify-content: center;
-  margin-top: 40px;
+  margin-top: 22px;
 }
-
-.sections {
-  position: sticky;
-  top: 88px;
-  align-self: start;
+.sections,
+.parts {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-right: 24px;
-  border-right: 1px solid var(--line);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 28px;
 }
-
-.section {
-  padding: 8px 12px;
-  border-radius: var(--radius);
-  color: var(--text-2);
-  font-size: var(--size-s);
+.sections a,
+.parts a {
+  font-size: 14px;
   font-weight: 500;
-  transition:
-    color var(--fast),
-    background var(--fast);
+  line-height: 2.2;
+  color: var(--text-2);
 }
-
-.section:hover {
+.sections a:hover,
+.parts a:hover {
   color: var(--text);
 }
-
-.section[aria-current="page"] {
-  background: var(--hover);
-  color: var(--text);
+.sections a[aria-current],
+.parts a[aria-current] {
+  color: var(--accent);
 }
-
+.parts {
+  margin-top: -14px;
+}
 .content {
   min-width: 0;
 }
@@ -254,63 +245,6 @@
   align-items: end;
 }
 
-/* Administration and its parts: the parts sit indented under it while it is open. */
-.group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.group > .section {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.chevron {
-  color: var(--text-3);
-  font-size: var(--size-xs);
-}
-
-.parts {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 2px 0 4px 12px;
-  padding-left: 8px;
-  border-left: 1px solid var(--line);
-}
-
-.part {
-  padding: 6px 12px;
-  border-radius: var(--radius);
-  color: var(--text-3);
-  font-size: var(--size-s);
-  transition:
-    color var(--fast),
-    background var(--fast);
-}
-
-.part:hover {
-  color: var(--text);
-}
-
-.part[aria-current="page"] {
-  background: var(--hover);
-  color: var(--text);
-}
-
-/* "Administration" above the part's heading. */
-.crumb {
-  margin: 0 0 4px;
-  color: var(--text-3);
-  font-size: var(--size-xs);
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 /* A section that opens on click, e.g. "Add a user". */
 .expander {
   margin-top: 24px;
@@ -411,38 +345,14 @@ details[open] > .userSummary::before {
 }
 
 @media (max-width: 860px) {
-  .layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
+  .sections,
+  .parts {
+    gap: 4px 18px;
   }
-
-  .sections {
-    position: static;
-    flex-direction: row;
-    flex-wrap: wrap;
-    padding: 0 0 12px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
   .newUser,
   .oneLine,
   .musicFields {
     grid-template-columns: 1fr;
-  }
-
-  /* On a phone the parts follow Administration in the same wrapping row. */
-  .group {
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-
-  .parts {
-    flex-direction: row;
-    flex-wrap: wrap;
-    margin: 0;
-    padding-left: 0;
-    border-left: 0;
   }
 
   .userEmail {

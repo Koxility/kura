@@ -45,7 +45,10 @@ export function Requests({ admin }: { admin: boolean }) {
       api(`/requests/${id}/${action}`, "POST"),
     onSettled: refresh,
   });
-  const clear = useMutation({ mutationFn: () => api("/requests/clear", "POST"), onSettled: refresh });
+  const clear = useMutation({
+    mutationFn: () => api("/requests/clear", "POST"),
+    onSettled: refresh,
+  });
   // The sites often split a series into other seasons than TMDB, which Pelagica names.
   const whole = useMutation({
     mutationFn: (id: number) =>
@@ -60,7 +63,7 @@ export function Requests({ admin }: { admin: boolean }) {
   return (
     <>
       <h1>Requests</h1>
-      <p className={ui.lead}>
+      <p className={ui.subtitle}>
         {admin
           ? "Accepted requests go to the queue, into the site's default library."
           : "Ask for a title on its page. An admin accepts or rejects it."}
@@ -74,7 +77,17 @@ export function Requests({ admin }: { admin: boolean }) {
         <AssignSeries request={assigning} onClose={() => setAssigning(null)} onAssigned={refresh} />
       )}
       {requests.isSuccess && list.length === 0 && (
-        <p className={ui.notice}>{admin ? "No requests yet." : "You have not asked for anything yet."}</p>
+        <div className={ui.empty}>
+          <h2>No requests yet</h2>
+          <p>
+            {admin
+              ? "Requests from other users will appear here for review."
+              : "Choose a series and select the episodes you want."}
+          </p>
+          <Link className={ui.button} to="/">
+            Browse titles
+          </Link>
+        </div>
       )}
 
       {open.length > 0 && (
@@ -208,11 +221,9 @@ function Row({
       {/* Admins act on open requests; everyone else sees where it stands. */}
       {/* Open requests: admins decide, the user who asked can still cancel. */}
       {!admin && <span className={stateStyles[request.state]}>{stateNames[request.state]}</span>}
-      {request.state === "open" ? (
-        children
-      ) : (
-        admin && <span className={stateStyles[request.state]}>{stateNames[request.state]}</span>
-      )}
+      {request.state === "open"
+        ? children
+        : admin && <span className={stateStyles[request.state]}>{stateNames[request.state]}</span>}
     </li>
   );
 }
@@ -233,8 +244,7 @@ function AssignSeries({
   const [asked, setAsked] = useState("");
   const found = useQuery({
     queryKey: ["search", site, asked],
-    queryFn: () =>
-      api<SeriesSummary[]>(`/search?site=${site}&q=${encodeURIComponent(asked)}`),
+    queryFn: () => api<SeriesSummary[]>(`/search?site=${site}&q=${encodeURIComponent(asked)}`),
     enabled: asked !== "",
   });
   const assign = useMutation({
@@ -286,21 +296,21 @@ function AssignSeries({
       )}
       {found.data && found.data.length === 0 && <p className={ui.muted}>Nothing found.</p>}
       {found.data && found.data.length > 0 && (
-      <ul className={ui.list}>
-        {found.data.map((series) => (
-          <li key={series.slug} className={ui.row}>
-            <span className={ui.grow}>{series.title}</span>
-            <button
-              type="button"
-              className={ui.primary}
-              disabled={assign.isPending}
-              onClick={() => assign.mutate(series.slug)}
-            >
-              Pick
-            </button>
-          </li>
-        ))}
-      </ul>
+        <ul className={ui.list}>
+          {found.data.map((series) => (
+            <li key={series.slug} className={ui.row}>
+              <span className={ui.grow}>{series.title}</span>
+              <button
+                type="button"
+                className={ui.primary}
+                disabled={assign.isPending}
+                onClick={() => assign.mutate(series.slug)}
+              >
+                Pick
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </Modal>
   );

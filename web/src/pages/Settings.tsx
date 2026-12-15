@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
-import { Navigate, NavLink, useParams } from "react-router";
+import { Link, Navigate, NavLink, useParams } from "react-router";
 import {
   type Account,
   accountQuery,
@@ -76,44 +76,30 @@ export function SettingsPage({ user }: { user: User }) {
       <h1>Settings</h1>
       <div className={styles.layout}>
         <nav className={styles.sections} aria-label="Settings sections">
-          {shown.map((entry) => {
-            const open = entry.id === section.id;
-            return entry.parts ? (
-              <div key={entry.id} className={styles.group}>
-                <NavLink
-                  to={`/settings/${entry.id}`}
-                  className={styles.section}
-                  aria-expanded={open}
-                >
-                  {entry.title}
-                  <span className={styles.chevron} aria-hidden="true">
-                    {open ? "▾" : "▸"}
-                  </span>
-                </NavLink>
-                {open && (
-                  <div className={styles.parts}>
-                    {entry.parts.map((item) => (
-                      <NavLink
-                        key={item.id}
-                        to={`/settings/${entry.id}/${item.id}`}
-                        className={styles.part}
-                        aria-current={item.id === part?.id ? "page" : undefined}
-                      >
-                        {item.title}
-                      </NavLink>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <NavLink key={entry.id} to={`/settings/${entry.id}`} className={styles.section}>
-                {entry.title}
-              </NavLink>
-            );
-          })}
+          {shown.map((entry) => (
+            <Link
+              key={entry.id}
+              to={`/settings/${entry.id}`}
+              aria-current={entry.id === section.id ? "page" : undefined}
+            >
+              {entry.title}
+            </Link>
+          ))}
         </nav>
+        {section.parts && (
+          <nav className={styles.parts} aria-label={section.title}>
+            {section.parts.map((item) => (
+              <Link
+                key={item.id}
+                to={`/settings/${section.id}/${item.id}`}
+                aria-current={item.id === part?.id ? "page" : undefined}
+              >
+                {item.title}
+              </Link>
+            ))}
+          </nav>
+        )}
         <div className={styles.content}>
-          {part && <p className={styles.crumb}>{section.title}</p>}
           <h2 className={styles.heading}>{part?.title ?? section.title}</h2>
           {settings.isError && (
             <p className={ui.error} role="alert">
@@ -263,7 +249,11 @@ function Downloads({ draft, change }: SectionProps) {
         <span className={styles.faint}>Example:</span>{" "}
         <span className={ui.mono}>{previewName(template, draft.output_format)}</span>
         {draft.naming_template !== null && (
-          <button type="button" className={ui.ghost} onClick={() => change({ naming_template: null })}>
+          <button
+            type="button"
+            className={ui.ghost}
+            onClick={() => change({ naming_template: null })}
+          >
             Reset to default
           </button>
         )}
@@ -339,8 +329,8 @@ function Libraries({ draft, change }: SectionProps) {
     <>
       <p className={styles.hint}>
         Downloads go to the library picked on a title's page, else to the default library of the
-        site, else to the main library. Inside a library, files are stored as
-        Series/Title/Season XX. Kura creates missing folders when you save.
+        site, else to the main library. Inside a library, files are stored as Series/Title/Season
+        XX. Kura creates missing folders when you save.
       </p>
 
       {draft.libraries.map((library, index) => (
@@ -448,9 +438,7 @@ function Sites({ draft, change }: SectionProps) {
             />
             {siteNames[site]}
           </label>
-          <span className={ui.muted}>
-            {draft.disabled_sites.includes(site) ? "Off" : "On"}
-          </span>
+          <span className={ui.muted}>{draft.disabled_sites.includes(site) ? "Off" : "On"}</span>
         </li>
       ))}
     </ul>
@@ -484,9 +472,9 @@ function AutoSync({ draft, change }: SectionProps) {
         Only new episodes
       </label>
       <p className={styles.hint}>
-        When a series shows up in the site's list of new episodes. Off: every episode it is
-        missing is downloaded. On: only the announced episodes and those between them. Sync now
-        always checks every series in full.
+        When a series shows up in the site's list of new episodes. Off: every episode it is missing
+        is downloaded. On: only the announced episodes and those between them. Sync now always
+        checks every series in full.
       </p>
 
       <fieldset className={styles.schedule}>
@@ -546,8 +534,8 @@ function Jellyfin({ draft, change }: SectionProps) {
     <>
       <p className={styles.hint}>
         When the queue is empty, Kura asks Jellyfin to scan the series folders that got new
-        episodes, and only those, never the whole library. Failed downloads stay in the queue and
-        do not hold the scan back. Leave the address empty to switch this off. If Jellyfin sees a
+        episodes, and only those, never the whole library. Failed downloads stay in the queue and do
+        not hold the scan back. Leave the address empty to switch this off. If Jellyfin sees a
         library under another path, enter it as "Path in Jellyfin" in the Library section.
       </p>
       <label className={ui.field}>
@@ -610,17 +598,19 @@ function Pelagica({ draft, change }: SectionProps) {
   return (
     <>
       <p className={styles.hint}>
-        Pelagica, a front end for Jellyfin, can show and request titles through a Seerr server.
-        Kura can be that server: enter <span className={ui.mono}>{address}</span> as the Seerr
-        address in Pelagica. People log in with their Jellyfin name and password. Pelagica shows
-        anime from TMDB, with suggestions from what each person watched in Jellyfin, leaving out
-        what is already there, downloading or requested. Kura looks a title up on AniWorld and
-        SerienStream only when someone requests it; the request lands under Requests with the
-        Jellyfin name and waits for an admin. A title Kura does not find waits there too, to be
-        assigned to a series by hand.
+        Pelagica, a front end for Jellyfin, can show and request titles through a Seerr server. Kura
+        can be that server: enter <span className={ui.mono}>{address}</span> as the Seerr address in
+        Pelagica. People log in with their Jellyfin name and password. Pelagica shows anime from
+        TMDB, with suggestions from what each person watched in Jellyfin, leaving out what is
+        already there, downloading or requested. Kura looks a title up on AniWorld and SerienStream
+        only when someone requests it; the request lands under Requests with the Jellyfin name and
+        waits for an admin. A title Kura does not find waits there too, to be assigned to a series
+        by hand.
       </p>
       {noJellyfin && (
-        <p className={ui.notice}>Set up Jellyfin first: it checks the logins and knows what is there.</p>
+        <p className={ui.notice}>
+          Set up Jellyfin first: it checks the logins and knows what is there.
+        </p>
       )}
       <label className={`${ui.check} ${styles.toggle}`}>
         <input
@@ -693,19 +683,19 @@ function AniWorld() {
   return (
     <>
       <p className={styles.hint}>
-        AniWorld can show a browser check (Cloudflare Turnstile) in place of the link to a
-        hoster. With the remember-me cookie of your own account, Kura asks for those links as
-        you, logged in; every other page it reads without it. It keeps no password.
+        AniWorld can show a browser check (Cloudflare Turnstile) in place of the link to a hoster.
+        With the remember-me cookie of your own account, Kura asks for those links as you, logged
+        in; every other page it reads without it. It keeps no password.
       </p>
       <ol className={styles.hint}>
         <li>Log in on aniworld.to in your browser.</li>
         <li>
-          Open the developer tools (F12) and go to Application → Cookies (Chrome, Edge) or
-          Storage → Cookies (Firefox) → https://aniworld.to.
+          Open the developer tools (F12) and go to Application → Cookies (Chrome, Edge) or Storage →
+          Cookies (Firefox) → https://aniworld.to.
         </li>
         <li>
-          Copy the value of the cookie <span className={ui.mono}>remember_token</span> and paste
-          it here.
+          Copy the value of the cookie <span className={ui.mono}>remember_token</span> and paste it
+          here.
         </li>
       </ol>
       <p role="status" className={saved ? ui.ok : ui.muted}>
@@ -760,8 +750,8 @@ function AniWorld() {
         </p>
       )}
       <p className={styles.hint}>
-        The token stays valid until you log out on aniworld.to everywhere or change your
-        password; then copy it again.
+        The token stays valid until you log out on aniworld.to everywhere or change your password;
+        then copy it again.
       </p>
     </>
   );
@@ -804,8 +794,8 @@ function Configuration({
   return (
     <>
       <p className={styles.hint}>
-        The file holds all settings, libraries and Auto-Sync exclusions. Accounts, passwords and
-        the mail server are not part of it.
+        The file holds all settings, libraries and Auto-Sync exclusions. Accounts, passwords and the
+        mail server are not part of it.
       </p>
       <div className={`${ui.actions} ${styles.left}`}>
         <button type="button" className={ui.button} onClick={exportFile}>
@@ -831,8 +821,8 @@ function IpCheck() {
   return (
     <section className={styles.form}>
       <p className={styles.hint}>
-        Shows the address the server reaches the internet from, e.g. to see whether a VPN is in
-        use. This asks an outside service (api.ipify.org).
+        Shows the address the server reaches the internet from, e.g. to see whether a VPN is in use.
+        This asks an outside service (api.ipify.org).
       </p>
       <div className={`${ui.actions} ${styles.left}`}>
         <button
@@ -1036,8 +1026,8 @@ function EmailForm({ account, onSaved }: { account: Account; onSaved: (next: Acc
       )}
       {account.pending_email && (
         <p className={styles.hint} role="status">
-          Waiting for confirmation: open the link sent to {account.pending_email}. Until then,
-          reset links go {account.email ? `to ${account.email}` : "nowhere"}.
+          Waiting for confirmation: open the link sent to {account.pending_email}. Until then, reset
+          links go {account.email ? `to ${account.email}` : "nowhere"}.
         </p>
       )}
       <div className={`${ui.actions} ${styles.left}`}>
@@ -1182,7 +1172,9 @@ function ApiKeys() {
             <li key={key.id} className={`${ui.row} ${styles.entry}`}>
               <span className={ui.grow}>{key.name}</span>
               <span className={ui.muted}>
-                {key.last_used_at ? `Used ${date(key.last_used_at)}` : `Created ${date(key.created_at)}`}
+                {key.last_used_at
+                  ? `Used ${date(key.last_used_at)}`
+                  : `Created ${date(key.created_at)}`}
               </span>
               <button type="button" className={ui.danger} onClick={() => setDeleting(key)}>
                 Delete
@@ -1310,7 +1302,11 @@ function ThemeSection({ admin }: { admin: boolean }) {
             ))}
           </select>
         </label>
-        <Volume value={theme.volume} onPreview={(volume) => preview({ volume })} onSave={(volume) => set({ volume })} />
+        <Volume
+          value={theme.volume}
+          onPreview={(volume) => preview({ volume })}
+          onSave={(volume) => set({ volume })}
+        />
       </div>
       {admin && <Songs />}
 
@@ -1436,7 +1432,13 @@ function BackdropLook() {
 }
 
 /** The account's own list of ascii.rest pieces: pick one, remove one, add one by link. */
-function AsciiLibrary({ theme, onChange }: { theme: Theme; onChange: (part: Partial<Theme>) => void }) {
+function AsciiLibrary({
+  theme,
+  onChange,
+}: {
+  theme: Theme;
+  onChange: (part: Partial<Theme>) => void;
+}) {
   const [link, setLink] = useState("");
   const [problem, setProblem] = useState("");
 
@@ -1444,7 +1446,10 @@ function AsciiLibrary({ theme, onChange }: { theme: Theme; onChange: (part: Part
     event.preventDefault();
     const name = pieceFromLink(link);
     if (!name) {
-      const asked = link.trim().replace(/^https?:\/\/(www\.)?ascii\.rest\/?/, "").replace(/\/$/, "");
+      const asked = link
+        .trim()
+        .replace(/^https?:\/\/(www\.)?ascii\.rest\/?/, "")
+        .replace(/\/$/, "");
       setProblem(
         `ascii.rest has no piece called “${asked || link.trim()}”, or it is newer than Kura's copy.`,
       );
@@ -1452,7 +1457,9 @@ function AsciiLibrary({ theme, onChange }: { theme: Theme; onChange: (part: Part
     }
     setProblem("");
     setLink("");
-    const library = theme.ascii_library.includes(name) ? theme.ascii_library : [...theme.ascii_library, name];
+    const library = theme.ascii_library.includes(name)
+      ? theme.ascii_library
+      : [...theme.ascii_library, name];
     onChange({ ascii_library: library, ascii_piece: name, ascii: true });
   }
 
@@ -1513,7 +1520,12 @@ function AsciiLibrary({ theme, onChange }: { theme: Theme; onChange: (part: Part
       </form>
       <p className={styles.hint}>
         Paste the link of any piece from{" "}
-        <a className={styles.link} href="https://ascii.rest/#pieces" target="_blank" rel="noreferrer">
+        <a
+          className={styles.link}
+          href="https://ascii.rest/#pieces"
+          target="_blank"
+          rel="noreferrer"
+        >
           ascii.rest
         </a>
         . Kura carries its own copy of every piece, so nothing is loaded from there.
@@ -1620,8 +1632,8 @@ function AdminUsers({ me }: { me: User }) {
   return (
     <section className={styles.form}>
       <p className={styles.hint}>
-        Admins manage settings, users and requests; users browse and ask for titles. Nobody can
-        sign up on their own: add an account here, or invite someone by email.
+        Admins manage settings, users and requests; users browse and ask for titles. Nobody can sign
+        up on their own: add an account here, or invite someone by email.
       </p>
       <div className={`${ui.actions} ${styles.left}`}>
         <button type="button" className={ui.primary} onClick={() => setOpen("add")}>
@@ -2106,8 +2118,8 @@ function MailForm({
         </p>
       ) : (
         <p className={`${ui.notice} ${styles.left}`} role="status">
-          Mail is off. Until a mail server is set up here, forgotten passwords are reset by an
-          admin under Users.
+          Mail is off. Until a mail server is set up here, forgotten passwords are reset by an admin
+          under Users.
         </p>
       )}
       <form
@@ -2122,7 +2134,9 @@ function MailForm({
           <button
             type="button"
             className={ui.ghost}
-            onClick={() => change({ host: "smtp.protonmail.ch", port: 587, encryption: "starttls" })}
+            onClick={() =>
+              change({ host: "smtp.protonmail.ch", port: 587, encryption: "starttls" })
+            }
           >
             Proton Mail
           </button>
@@ -2167,8 +2181,8 @@ function MailForm({
         </label>
         {draft.encryption === "none" && (
           <p className={styles.hint}>
-            Without encryption Kura sends no password, so this only works with a relay that does
-            not ask for one.
+            Without encryption Kura sends no password, so this only works with a relay that does not
+            ask for one.
           </p>
         )}
         <label className={ui.field}>
@@ -2196,8 +2210,8 @@ function MailForm({
           />
         </label>
         <p className={styles.hint}>
-          Proton Mail: create an SMTP token under Settings → IMAP/SMTP (paid plans); the address
-          it belongs to is the user name, the token the password.
+          Proton Mail: create an SMTP token under Settings → IMAP/SMTP (paid plans); the address it
+          belongs to is the user name, the token the password.
         </p>
         <label className={ui.field}>
           Sender
