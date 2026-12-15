@@ -12,7 +12,7 @@ AniWorld and SerienStream host no video. They list series and episodes and link 
         │  hoster page URL
         ▼
  ┌──────────────┐  hoster page → direct stream URL (HLS playlist or MP4) and required headers
- │ kura-hosters │  VOE, Vidoza, Filemoon, Doodstream, ...
+ │ kura-hosters │  VOE, Vidmoly, Filemoon, Doodstream, ...
  └──────────────┘
         │  stream URL
         ▼
@@ -34,6 +34,16 @@ AniWorld and SerienStream host no video. They list series and episodes and link 
 | `kura` | The binary: HTTP routes, authentication, live events, embedded frontend. |
 
 Dependencies point downwards only. The binary talks to `kura-core` and holds no logic of its own, so another front end (a bot, a CLI) can sit on the same core or on the JSON API.
+
+## Queue lifecycle
+
+The HTTP handlers in `crates/kura/src/api.rs` check roles and remove server paths from regular users' views. Existing clients can keep reading all jobs. The web app requests only visible rows from `/queue/view` and refreshes the snapshot after reconnects or a burst of queue changes.
+
+`kura-core/src/queue.rs` resolves a series selection before opening a write transaction. The store uses a cached insert and the unique site, slug, season and episode key to skip duplicates. An error rolls back the complete selection. Library lookups still include cleared files, scoped to the requested title.
+
+Workers check the persistent pause flag in the SQL statement that claims a waiting job. The worker registry serializes claims with cancellation. A cancelled slot remains occupied until its task exits, so an immediate retry cannot race the previous attempt's cleanup. Running downloads finish during a pause. Jellyfin receives completed folders when the last worker exits, even when waiting jobs remain paused.
+
+Batch actions pass explicit job IDs and the expected state to one SQLite update. Only IDs returned by that update can trigger an abort. A changed batch emits a single queue notification. Separate worker transitions can emit their own notifications.
 
 ## Fallback
 
@@ -64,6 +74,10 @@ Admins queue downloads directly; normal users send requests, which an admin acce
 One SQLite file. Settings are a single JSON row whose missing fields fall back to defaults, so adding a setting needs no migration. Renamed or removed settings are converted when they are read (`upgrade` in `kura-store`). A finished job keeps the path of its file, which makes the queue table the library index as well.
 
 ## Frontend
+
+The initial bundle contains the shell, login and home page. Other signed-in routes and the optional background player load on demand. A page load failure leaves navigation available and offers a reload after an upgrade.
+
+`web/src/queue/model.ts` filters individual episodes before grouping them by site and slug. The selected rows define the scope of each action. `useLiveQueue.ts` owns the event stream and speed samples. `web/src/season.ts` limits a title to four concurrent season reads. The season tree, language selector and gap check share the same React Query results. Gap selection requires successful library and season reads and compares exact season/episode pairs. It measures files on disk, so a waiting episode can still be missing. Queue insertion skips already active jobs.
 
 `web/` is a React app built with Vite. All colours, sizes and durations are CSS custom properties in `web/src/styles/tokens.css`; components use those and nothing else.
 

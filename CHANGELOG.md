@@ -4,6 +4,21 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+
+- Persistent pause and resume, episode-level queue filters, scoped batch controls and a visible-only queue API.
+- Select missing episodes from a title page for downloads or requests.
+
+### Changed
+
+- Series selections commit together. Title lookups read only that series' finished jobs.
+- Load secondary pages and background effects on demand. Limit concurrent season reads and reuse the results across the title page.
+
+### Fixed
+
+- A season with unrelated extra files no longer looks complete when a listed episode is missing.
+- Cancelled jobs finish shutting down before a retry can start. Incremental builds pick up new web files and commits.
+
 ## [1.8.0] - 2026-12-14
 
 Search suggests titles while you type, without waiting for the site.

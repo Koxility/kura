@@ -23,12 +23,14 @@ Kura (蔵, "storehouse") is a self-hosted web app. You browse AniWorld and Serie
 **Browse** — both sites in one place.
 
 - A home page per site with search, genres that keep loading as you scroll, new and popular titles, and a random pick.
-- A page per title with its seasons as a tree: open a season, tick episodes or whole seasons, download the selection or everything.
+- Pick episodes or whole seasons on a title page. **Select missing** checks the episode numbers against the library and selects just the gaps for a download or request. Review the selection before sending it.
 
 **Download** — reliable, several at a time.
 
 - Language and provider per download, or Kura's fallback through your preferred order (German dub, German sub, English sub; VOE, Vidmoly, Filemoon, Doodstream).
-- A queue with live progress, one entry per title ("2 of 4 episodes downloaded"), filters, search and sort.
+- Live progress grouped by title. Search by title, site or episode code, for example `Frieren S01E003`. Filters count matching episodes, so failures stay visible while the next episode runs.
+- **Pause queue** lets current downloads finish and keeps new jobs waiting, even after a restart. **Resume queue** starts them again.
+- **Retry failed** only retries matching failures. Cancelled episodes have their own retry button. **Clear done** keeps the files and download history. To clear failures or cancellations, choose that filter first.
 - mkv or mp4, copied by ffmpeg without re-encoding.
 
 **Keep** — a tidy library that stays current.
@@ -96,7 +98,7 @@ To update, run `docker compose pull && docker compose up -d`. The top bar shows 
 | Home | Browse, search, download, latest episodes | Browse, search, request, latest episodes |
 | Library | The libraries as a folder tree | – |
 | Auto-Sync | Tracked titles, Sync now, exclusions | – |
-| Queue | Watch, cancel, retry, clear | Watch |
+| Queue | Watch, pause, resume, cancel, retry, clear | Watch |
 | Request | Accept or reject | Own requests and their status |
 | Calendar | AniWorld's release calendar | AniWorld's release calendar |
 | Settings | Downloads, libraries, sites, Auto-Sync, Jellyfin, users, theme, administration | Own account, theme |
@@ -134,11 +136,19 @@ The web app talks to a JSON API under `/api/v1`, authenticated with the session 
 | `GET /search?q=…&site=…` | Search one or all sites |
 | `GET /series/{site}/{slug}` | A title with its seasons |
 | `GET /series/{site}/{slug}/seasons/{n}` | Episodes of a season |
-| `GET /queue`, `POST /queue` | The queue; queue episodes (admin) |
+| `GET /queue`, `POST /queue` | Full history or queue episodes (admin) |
+| `GET /queue/view` | Visible episodes and pause state |
+| `PUT /queue/pause`, `POST /queue/batch` | Pause, resume or act on matching episode IDs (admin) |
 | `GET /requests`, `POST /requests` | Requests |
 | `GET /events` | Live progress as Server-Sent Events |
 
 [`crates/kura/src/api.rs`](crates/kura/src/api.rs) lists every route.
+
+## Architecture
+
+Kura runs as one Rust binary with an embedded React app and SQLite database. The HTTP layer checks roles. [Queue logic](crates/kura-core/src/queue.rs) coordinates workers and publishes changes. [SQLite](crates/kura-store/src/lib.rs) commits each series selection together and checks the pause flag when claiming work. The [web queue](web/src/queue) combines a snapshot with live progress events.
+
+On first start this build adds queue state and indexes to SQLite. Back up the data directory with Kura stopped before upgrading. Use that backup if you roll back to an older binary. No new environment variables are needed.
 
 ## Documentation
 
@@ -148,25 +158,18 @@ The web app talks to a JSON API under `/api/v1`, authenticated with the session 
 
 ## Contributing
 
-Bug reports and ideas are welcome in the [issue tracker](https://github.com/Koxility/kura/issues). For code changes, `bun run dev` in `web/` serves the web app with hot reload and passes `/api` on to a server started with `cargo run -p kura`. These three have to pass before a pull request:
+Bug reports and ideas are welcome in the [issue tracker](https://github.com/Koxility/kura/issues). For code changes, `bun run dev` in `web/` serves the web app with hot reload and passes `/api` on to a server started with `cargo run -p kura`. Build the web app before running the server tests so the embedded files are available.
 
 ```bash
+(cd web && bun install --frozen-lockfile && bun test && bun run build)
 cargo fmt --all --check
+cargo check --workspace --all-targets --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --release --locked -p kura
 ```
 
-```bash
-cargo clippy --workspace --all-targets -- -D warnings
-```
-
-```bash
-cargo test --workspace
-```
-
-Tests that talk to the real sites and providers are skipped by default:
-
-```bash
-cargo test -p kura-sites -p kura-hosters -- --ignored
-```
+The web build runs strict TypeScript checks for browser code and Bun tests. Run `bun run typecheck` in `web/` to check both without building assets. The [development guide](docs/wiki/Development.md) describes optional live checks.
 
 ## Legal disclaimer
 
