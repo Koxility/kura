@@ -1,5 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useState } from "react";
+import {
+  type CSSProperties,
+  type FormEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
 import {
   type Account,
@@ -29,6 +37,10 @@ import { SettingsPage } from "./pages/Settings";
 import { Modal } from "./Modal";
 import { ThemeEffects } from "./ThemeEffects";
 import ui from "./ui.module.css";
+import { Decode } from "./fx/Decode";
+import { KuraMark } from "./fx/KuraMark";
+import { AsciiBackdrop } from "./fx/AsciiBackdrop";
+import { useAscii, useScene } from "./fx/scene";
 
 const pages = [
   { path: "/", title: "Home" },
@@ -41,6 +53,18 @@ const pages = [
 ];
 
 export function App() {
+  const scene = useScene();
+  return (
+    <>
+      {/* Kura's own scene draws the dust; a scene from ascii.rest leaves only the kanji; with
+          the background off, no ASCII at all. What the pointer is over lights up either way. */}
+      <AsciiBackdrop ascii={scene !== "off"} dust={scene === "kura"} />
+      <Screens />
+    </>
+  );
+}
+
+function Screens() {
   const status = useQuery(statusQuery);
   const { pathname } = useLocation();
   // A reset link opens this page whether or not someone is logged in on this device.
@@ -65,6 +89,7 @@ export function App() {
 
 function Shell({ status }: { status: Status }) {
   useLiveQueue();
+  const { pathname } = useLocation();
   const client = useQueryClient();
   const logout = useMutation({
     mutationFn: () => api("/logout", "POST"),
@@ -75,14 +100,14 @@ function Shell({ status }: { status: Status }) {
   const admin = user.role === "admin";
   const requests = useQuery({ ...requestsQuery, enabled: admin });
   const open = requests.data?.filter((request) => request.state === "open").length ?? 0;
+  const links = useRef<HTMLDivElement>(null);
+  const pill = useSlidingPill(links, `${pathname}|${admin}|${open}`);
 
   return (
     <>
       <header className={styles.bar}>
         <div className={styles.brand}>
-          <Link to="/" className={styles.wordmark}>
-            Kura
-          </Link>
+          <Wordmark />
           {status.latest_version && (
             <a
               className={styles.update}
@@ -96,7 +121,7 @@ function Shell({ status }: { status: Status }) {
           )}
         </div>
         <nav className={styles.nav} aria-label="Main">
-          <div className={styles.links}>
+          <div className={styles.links} ref={links} style={pill}>
           {pages
             .filter((page) => admin || !page.admin)
             .map((page) => (
@@ -139,6 +164,45 @@ function Shell({ status }: { status: Status }) {
       <Footer status={status} />
     </>
   );
+}
+
+/** The 蔵 mark and the name; the name decodes again on hover. */
+function Wordmark() {
+  const [hovers, setHovers] = useState(0);
+  const ascii = useAscii();
+  return (
+    <Link
+      to="/"
+      className={styles.wordmark}
+      aria-label="Kura"
+      onPointerEnter={() => setHovers((count) => count + 1)}
+    >
+      {ascii && <KuraMark size={20} className={styles.mark} />}
+      <Decode text="Kura" replay={hovers} />
+    </Link>
+  );
+}
+
+/** Where the current page's link is, so its pill can slide there from the last one. */
+function useSlidingPill(links: RefObject<HTMLDivElement | null>, key: string): CSSProperties {
+  const [style, setStyle] = useState<CSSProperties>({});
+  useLayoutEffect(() => {
+    const element = links.current;
+    if (!element) return;
+    const place = () => {
+      const current = element.querySelector<HTMLElement>("a[aria-current]");
+      setStyle({
+        "--pill-x": `${current?.offsetLeft ?? 0}px`,
+        "--pill-w": `${current?.offsetWidth ?? 0}px`,
+        "--pill-o": current ? 1 : 0,
+      } as CSSProperties);
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [links, key]);
+  return style;
 }
 
 /** Asks once, after login, in a centred modal, for an email address to send a reset link to;

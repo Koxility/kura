@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use kura_domain::{AutoSync, JobState, Language, Library, Role};
+use kura_domain::{AutoSync, EpisodeId, JobState, Language, Library, Role};
 use kura_hosters::HosterError;
 
 use super::*;
@@ -256,6 +256,7 @@ impl Download for FakeDownload {
             ));
         }
         if stream.url.contains("slow") {
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
             std::future::pending::<()>().await;
         }
         // A real, empty file, so folder lookups see what was downloaded.
@@ -333,6 +334,8 @@ fn setup(links: Vec<HosterLink>, parallel: u8) -> Setup {
         ],
         Box::new(downloader),
     );
+    // No test reaches MyAnimeList or runs a real yt-dlp.
+    core.set_trailer_sources("http://127.0.0.1:9", "/nonexistent/yt-dlp");
     tokio::spawn(core.clone().run());
     Setup {
         core,
@@ -380,6 +383,120 @@ impl Setup {
         );
         queued.await
     }
+}
+
+#[tokio::test]
+async fn a_downloaded_title_gets_its_trailer_next_to_its_seasons() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    // Stands in for yt-dlp: writes the address it was given to the file it was told to.
+    let program = s.path("yt-dlp");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nout=''\n\
+         while [ $# -gt 0 ]; do [ \"$1\" = --output ] && { out=\"$2\"; shift; }; last=\"$1\"; shift; done\n\
+         printf '%s' \"$last\" > \"$(printf '%s' \"$out\" | sed 's/%(ext)s/mkv/')\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let jikan = fake_server(|_, path, _| {
+        if path.starts_with("/anime?") {
+            let page = serde_json::json!({ "data": [
+                { "title": "Lantern Road 2", "trailer": { "youtube_id": "wrongtitle0" } },
+                { "title": "Lantern Road", "trailer": { "youtube_id": "lantern0001" } }
+            ] });
+            (200, page.to_string())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    s.core
+        .set_trailer_sources(&jikan, program.to_str().unwrap());
+
+    assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
+    states(&s.core, &[JobState::Done]).await;
+
+    let trailer =
+        s.path("main/Lantern Road [imdbid-tt0388629]/trailers/Lantern Road - Trailer.mkv");
+    for _ in 0..100 {
+        if trailer.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        std::fs::read_to_string(&trailer).unwrap(),
+        "https://www.youtube.com/watch?v=lantern0001"
+    );
+}
+
+#[tokio::test]
+async fn with_a_tmdb_key_the_trailer_comes_from_tmdb_by_imdb_id() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    let program = s.path("yt-dlp");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nout=''\n\
+         while [ $# -gt 0 ]; do [ \"$1\" = --output ] && { out=\"$2\"; shift; }; last=\"$1\"; shift; done\n\
+         printf '%s' \"$last\" > \"$(printf '%s' \"$out\" | sed 's/%(ext)s/mkv/')\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tmdb = fake_server(|_, path, _| {
+        let route = path.split('?').next().unwrap_or_default();
+        match route {
+            "/find/tt0388629" => (200, r#"{ "tv_results": [ { "id": 77 } ] }"#.to_owned()),
+            "/tv/77/videos" => (
+                200,
+                r#"{ "results": [
+                    { "key": "japanese001", "site": "YouTube", "type": "Trailer", "official": true, "iso_639_1": "ja" },
+                    { "key": "german00001", "site": "YouTube", "type": "Trailer", "official": true, "iso_639_1": "de" }
+                ] }"#
+                    .to_owned(),
+            ),
+            _ => (404, "{}".to_owned()),
+        }
+    })
+    .await;
+    s.core.set_tmdb_url(&tmdb);
+    s.core
+        .set_trailer_sources("http://127.0.0.1:9", program.to_str().unwrap());
+    let mut settings = s.core.store.settings().unwrap();
+    settings.seerr.tmdb_key = "0123456789abcdef0123456789abcdef".into();
+    s.core.store.save_settings(&settings).unwrap();
+
+    assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
+    states(&s.core, &[JobState::Done]).await;
+
+    let trailer =
+        s.path("main/Lantern Road [imdbid-tt0388629]/trailers/Lantern Road - Trailer.mkv");
+    for _ in 0..100 {
+        if trailer.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        std::fs::read_to_string(&trailer).unwrap(),
+        "https://www.youtube.com/watch?v=german00001"
+    );
+}
+
+#[tokio::test]
+async fn trailers_switched_off_are_not_fetched() {
+    let s = setup(vec![link(Language::GermanDub, "voe", "https://voe/dub")], 1);
+    let mut settings = s.core.store.settings().unwrap();
+    settings.trailers = false;
+    s.core.store.save_settings(&settings).unwrap();
+    assert_eq!(s.queue(first(), Choices::default()).await.unwrap(), 1);
+    states(&s.core, &[JobState::Done]).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        !s.path("main/Lantern Road [imdbid-tt0388629]/trailers")
+            .exists()
+    );
 }
 
 #[tokio::test]
@@ -2661,4 +2778,93 @@ async fn pelagicas_link_finds_the_title_before_it_is_requested() {
         s.core.seerr_locate(200).await.unwrap(),
         Located::Site(SiteId::AniWorld, "lantern-road".to_owned())
     );
+}
+
+#[tokio::test]
+async fn pause_drains_workers_and_resume_wakes_the_queue_after_a_batch() {
+    use JobState::{Cancelled, Queued, Running};
+    use kura_domain::QueueAction::{Cancel, RetryCancelled, RetryFailed};
+    let s = setup(
+        vec![link(Language::GermanDub, "voe", "https://voe/slow")],
+        1,
+    );
+    s.queue(Selection::Series, Choices::default())
+        .await
+        .unwrap();
+    let ids: Vec<_> = states(&s.core, &[Running, Queued, Queued])
+        .await
+        .iter()
+        .map(|j| j.id)
+        .collect();
+    s.core.set_queue_paused(true).unwrap();
+    assert_eq!(s.core.jobs().unwrap()[0].state, Running);
+    let mut events = s.core.subscribe();
+    assert_eq!(s.core.update_queue(Cancel, &ids[..2], s.user).unwrap(), 2);
+    assert_eq!(events.try_recv().unwrap(), Event::QueueChanged);
+    assert!(events.try_recv().is_err());
+    states(&s.core, &[Cancelled, Cancelled, Queued]).await;
+    assert_eq!(s.core.update_queue(RetryFailed, &ids, s.user).unwrap(), 0);
+    assert_eq!(
+        s.core.update_queue(RetryCancelled, &ids, s.user).unwrap(),
+        2
+    );
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(s.core.jobs().unwrap().iter().all(|job| job.state == Queued));
+    s.core.set_queue_paused(false).unwrap();
+    states(&s.core, &[Running, Queued, Queued]).await;
+    assert_eq!(s.core.update_queue(Cancel, &ids, s.user).unwrap(), 3);
+}
+
+#[tokio::test]
+async fn cancelling_the_last_worker_prunes_only_empty_download_folders() {
+    let s = setup(
+        vec![link(Language::GermanDub, "voe", "https://voe/slow")],
+        3,
+    );
+    s.queue(Selection::Series, Choices::default())
+        .await
+        .unwrap();
+    let jobs = states(&s.core, &[JobState::Running; 3]).await;
+    let series = s.path("main/Lantern Road [imdbid-tt0388629]");
+    let season = series.join("Season 01");
+    assert!(season.is_dir());
+    s.core.cancel(jobs[0].id).unwrap();
+    tokio::task::yield_now().await;
+    assert!(season.exists());
+    let ids = [jobs[1].id, jobs[2].id];
+    s.core
+        .update_queue(kura_domain::QueueAction::Cancel, &ids, s.user)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while series.exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(s.path("main").exists());
+}
+
+#[tokio::test]
+async fn cancellation_preserves_hidden_files_and_other_seasons() {
+    let s = setup(
+        vec![link(Language::GermanDub, "voe", "https://voe/slow")],
+        1,
+    );
+    s.queue(first(), Choices::default()).await.unwrap();
+    let id = states(&s.core, &[JobState::Running]).await[0].id;
+    let series = s.path("main/Lantern Road [imdbid-tt0388629]");
+    let season = series.join("Season 01");
+    std::fs::write(season.join(".keep"), b"keep").unwrap();
+    std::fs::create_dir(series.join("Season 02")).unwrap();
+    s.core.cancel(id).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !s.core.running.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(season.join(".keep")).unwrap(), b"keep");
+    assert!(series.join("Season 02").exists());
 }

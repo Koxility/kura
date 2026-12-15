@@ -15,6 +15,7 @@ import {
 } from "../api";
 import { Flag } from "../Flag";
 import ui from "../ui.module.css";
+import { Decode } from "../fx/Decode";
 import styles from "./AutoSync.module.css";
 
 const same = (a: TitleRef, b: TitleRef) => a.site === b.site && a.slug === b.slug;
@@ -63,7 +64,7 @@ export function AutoSyncPage() {
 
   return (
     <>
-      <h1>Auto-Sync</h1>
+      <Decode as="h1" text="Auto-Sync" />
       <div className={styles.bar}>
         <span className={ui.muted} role="status">
           {syncNow.isSuccess &&

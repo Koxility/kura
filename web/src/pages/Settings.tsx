@@ -9,6 +9,7 @@ import {
   api,
   hosterNames,
   type Invite,
+  KURA_SCENE,
   type Jellyfin as JellyfinSettings,
   type Language,
   type Library,
@@ -31,6 +32,7 @@ import {
 import { Confirm, Modal } from "../Modal";
 import { pieceFromLink, pieceTitle } from "../ThemeEffects";
 import ui from "../ui.module.css";
+import { Decode } from "../fx/Decode";
 import styles from "./Settings.module.css";
 
 type Part = { id: string; title: string };
@@ -73,7 +75,7 @@ export function SettingsPage({ user }: { user: User }) {
 
   return (
     <>
-      <h1>Settings</h1>
+      <Decode as="h1" text="Settings" />
       <div className={styles.layout}>
         <nav className={styles.sections} aria-label="Settings sections">
           {shown.map((entry) => {
@@ -279,6 +281,19 @@ function Downloads({ draft, change }: SectionProps) {
           <option value="mp4">mp4</option>
         </select>
       </label>
+      <label className={`${ui.check} ${styles.top}`}>
+        <input
+          type="checkbox"
+          checked={draft.trailers}
+          onChange={(event) => change({ trailers: event.target.checked })}
+        />
+        Download the trailer of each title
+      </label>
+      <p className={styles.hint}>
+        Into a <code>trailers</code> folder next to its seasons, where Jellyfin plays it under
+        Trailers. Found on TMDB when a TMDB key is set under Pelagica, else on MyAnimeList for
+        anime; downloaded from YouTube with yt-dlp, which the Docker image includes.
+      </p>
       <label className={ui.field}>
         Downloads at the same time
         <input
@@ -1324,7 +1339,8 @@ function ThemeSection({ admin }: { admin: boolean }) {
         Show a background
       </label>
       <p className={styles.hint}>
-        A faint animated scene behind the pages. Pieces with colour keep it, washed out.
+        A faint animated scene behind the pages. Kura's own, the kanji 蔵 in drifting ASCII,
+        is the default; pieces from ascii.rest keep their colour, washed out.
       </p>
       <AsciiLibrary theme={theme} onChange={set} />
       {admin && <BackdropLook />}
@@ -1468,28 +1484,32 @@ function AsciiLibrary({ theme, onChange }: { theme: Theme; onChange: (part: Part
                 checked={theme.ascii_piece === name}
                 onChange={() => onChange({ ascii_piece: name })}
               />
-              {pieceTitle(name)}
+              {name === KURA_SCENE ? "Kura, the default" : pieceTitle(name)}
             </label>
-            <a
-              className={`${ui.muted} ${styles.link}`}
-              href={`https://ascii.rest/${name}/`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              ascii.rest
-            </a>
-            <button
-              type="button"
-              className={ui.ghost}
-              // The one in use stays, so there is always one to show.
-              disabled={theme.ascii_piece === name}
-              title={theme.ascii_piece === name ? "Pick another one first" : undefined}
-              onClick={() =>
-                onChange({ ascii_library: theme.ascii_library.filter((other) => other !== name) })
-              }
-            >
-              Remove
-            </button>
+            {name !== KURA_SCENE && (
+              <>
+                <a
+                  className={`${ui.muted} ${styles.link}`}
+                  href={`https://ascii.rest/${name}/`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  ascii.rest
+                </a>
+                <button
+                  type="button"
+                  className={ui.ghost}
+                  // The one in use stays, so there is always one to show.
+                  disabled={theme.ascii_piece === name}
+                  title={theme.ascii_piece === name ? "Pick another one first" : undefined}
+                  onClick={() =>
+                    onChange({ ascii_library: theme.ascii_library.filter((other) => other !== name) })
+                  }
+                >
+                  Remove
+                </button>
+              </>
+            )}
           </li>
         ))}
       </ul>

@@ -75,6 +75,9 @@ export interface Theme {
   ascii_library: string[];
 }
 
+/** Kura's own scene, drawn by the web app (fx/AsciiBackdrop), not taken from ascii.rest. */
+export const KURA_SCENE = "kura";
+
 /** "glass": frosted glass over the whole window; "halo": a dark glow around text. */
 export type Backdrop = "glass" | "halo";
 
@@ -213,6 +216,8 @@ export interface Settings {
   languages: Language[];
   hosters: string[];
   output_format: "mkv" | "mp4";
+  /** Each downloaded title also gets its trailer, in a `trailers` folder. */
+  trailers: boolean;
   /** `null` uses `naming_template_default`. */
   naming_template: string | null;
   /** Sent by the server: what applies while `naming_template` is null. Ignored on save. */
@@ -444,6 +449,13 @@ export const sites: Site[] = ["aniworld", "serienstream"];
 export const siteNames: Record<Site, string> = { aniworld: "AniWorld", serienstream: "SerienStream" };
 /** What a site calls its titles, for headings like "Popular Animes". */
 export const siteNouns: Record<Site, string> = { aniworld: "Animes", serienstream: "Series" };
+
+/** A title's own page on its site. */
+export function siteUrl(site: Site, slug: string): string {
+  return site === "aniworld"
+    ? `https://aniworld.to/anime/${encodeURIComponent(slug)}`
+    : `https://serienstream.to/serie/${encodeURIComponent(slug)}`;
+}
 
 export const languageNames: Record<Language, string> = {
   german_dub: "German dub",

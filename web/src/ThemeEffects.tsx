@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { load, mount, names, type Piece, type PieceName } from "ascii.rest";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
-import { accountQuery, type Backdrop, songsQuery, statusQuery } from "./api";
+import { accountQuery, type Backdrop, KURA_SCENE, songsQuery, statusQuery } from "./api";
 import styles from "./ThemeEffects.module.css";
 
 /** Whether ascii.rest has a piece of this name; every piece ships with Kura, each loaded
@@ -35,7 +35,8 @@ export function ThemeEffects() {
   return (
     <>
       {theme?.music && song && <Music id={song.id} volume={theme.volume} />}
-      {theme?.ascii && (
+      {/* Kura's own scene is drawn by the backdrop (App), not here. */}
+      {theme?.ascii && theme.ascii_piece !== KURA_SCENE && (
         <Background piece={theme.ascii_piece} look={status.data?.backdrop ?? "glass"} />
       )}
     </>

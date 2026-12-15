@@ -28,8 +28,8 @@ use kura_core::{
     SyncStatus,
 };
 use kura_domain::{
-    Account, ApiKey, Episode, Genre, Job, Language, Picked, Request, Role, Series, SeriesSummary,
-    Settings, SiteId, Theme, TitleRef, User,
+    Account, ApiKey, Episode, Genre, Job, Language, Picked, QueueAction, Request, Role, Series,
+    SeriesSummary, Settings, SiteId, Theme, TitleRef, User,
 };
 use rust_embed::RustEmbed;
 use serde::Deserialize;
@@ -99,6 +99,9 @@ fn router(core: Arc<Core>) -> Router {
         .route("/series/{site}/{slug}/seasons/{season}", get(episodes))
         .route("/series/{site}/{slug}/downloaded", get(downloaded))
         .route("/queue", get(jobs).post(enqueue))
+        .route("/queue/view", get(queue_view))
+        .route("/queue/pause", put(pause_queue))
+        .route("/queue/batch", post(update_queue))
         .route("/queue/clear", post(clear_finished))
         .route("/queue/{id}/cancel", post(cancel))
         .route("/queue/{id}/retry", post(retry))
@@ -1193,16 +1196,65 @@ impl Enqueue {
 /// Everyone sees the queue, but where the files are on the server is for admins.
 async fn jobs(State(core): App, session: Session) -> ApiResult<Json<Vec<Job>>> {
     let mut jobs = core.jobs()?;
+    redact_jobs(&core, session, &mut jobs)?;
+    Ok(Json(jobs))
+}
+
+#[derive(serde::Serialize)]
+struct QueueView {
+    paused: bool,
+    jobs: Vec<Job>,
+}
+
+async fn queue_view(State(core): App, session: Session) -> ApiResult<Json<QueueView>> {
+    let mut jobs = core.visible_jobs()?;
+    redact_jobs(&core, session, &mut jobs)?;
+    Ok(Json(QueueView {
+        paused: core.queue_paused()?,
+        jobs,
+    }))
+}
+
+#[derive(Deserialize)]
+struct PauseQueue {
+    paused: bool,
+}
+
+async fn pause_queue(
+    State(core): App,
+    _: Admin,
+    Json(body): Json<PauseQueue>,
+) -> ApiResult<StatusCode> {
+    core.set_queue_paused(body.paused)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Batch {
+    action: QueueAction,
+    ids: Vec<i64>,
+}
+
+async fn update_queue(
+    State(core): App,
+    Admin(admin): Admin,
+    Json(body): Json<Batch>,
+) -> ApiResult<Json<Value>> {
+    let changed = core.update_queue(body.action, &body.ids, admin.id)?;
+    Ok(Json(json!({ "changed": changed })))
+}
+
+fn redact_jobs(core: &Core, session: Session, jobs: &mut [Job]) -> ApiResult<()> {
     if session.user.role != Role::Admin {
         let libraries = core.settings()?.libraries.into_iter();
         let mut folders: Vec<String> = libraries
             .map(|library| library.path.to_string_lossy().into_owned())
             .collect();
-        for job in &mut jobs {
+        for job in jobs {
             without_paths(job, &mut folders);
         }
     }
-    Ok(Json(jobs))
+    Ok(())
 }
 
 /// Takes the folders on the server out of a job. `libraries` are the library paths; the
@@ -1500,8 +1552,12 @@ struct WebApp;
 
 async fn asset(uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
-    // Anything that is not a file is a page of the single-page app.
-    let found = WebApp::get(path)
+    // A stale page may request a chunk from an earlier build. Never send HTML as JS.
+    let file = WebApp::get(path);
+    if file.is_none() && path.starts_with("assets/") {
+        return (StatusCode::NOT_FOUND, [(CACHE_CONTROL, "no-store")]).into_response();
+    }
+    let found = file
         .map(|file| (path, file))
         .or_else(|| WebApp::get("index.html").map(|file| ("index.html", file)));
     match found {

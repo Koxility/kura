@@ -8,6 +8,8 @@
   --bg: #0a0a0a;
   --surface: #141414;
   --hover: #1c1c1c;
+  /* Under what the pointer is over. Clear while the ASCII lens lights it up instead. */
+  --hover-fill: var(--hover);
   --line: #262626;
 
   --text: #f5f5f5;
@@ -20,6 +22,9 @@
   --on-accent: #0a0a0a;
   /* Picked things: solid, so no background picture shows through. */
   --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--bg));
+  /* Only inside the animated moments: the ASCII kanji, light sweeps, live progress. */
+  --accent-2: #7fe3ff;
+  --glow: color-mix(in srgb, var(--accent) 38%, transparent);
 
   /* Under buttons, chips and switches: transparent, and the page colour while the ASCII
    * background runs with the "halo" look, so controls stand clear of the picture. */
@@ -43,6 +48,8 @@
   --radius: 8px;
   --radius-cover: 6px;
   --fast: 140ms ease-out;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   --rail: 208px;
   --content: 1080px;
@@ -50,4 +57,8 @@
 
 :root[data-backdrop="halo"] {
   --control-fill: var(--bg);
+}
+
+:root[data-lens] {
+  --hover-fill: transparent;
 }

@@ -33,8 +33,22 @@ LABEL org.opencontainers.image.title="Kura" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${VERSION}"
 
+# yt-dlp downloads trailers from YouTube, which needs a JavaScript runtime: Deno. Both come as
+# single files from their GitHub releases; a new image brings new ones, as YouTube changes.
+ARG TARGETARCH
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg ca-certificates tini \
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates tini curl unzip \
+    && case "${TARGETARCH:-amd64}" in \
+         arm64) ytdlp=yt-dlp_linux_aarch64; deno=deno-aarch64-unknown-linux-gnu.zip ;; \
+         *) ytdlp=yt-dlp_linux; deno=deno-x86_64-unknown-linux-gnu.zip ;; \
+       esac \
+    && curl -fsSL -o /usr/local/bin/yt-dlp \
+         "https://github.com/yt-dlp/yt-dlp/releases/latest/download/${ytdlp}" \
+    && chmod 755 /usr/local/bin/yt-dlp \
+    && curl -fsSL -o /tmp/deno.zip "https://github.com/denoland/deno/releases/latest/download/${deno}" \
+    && unzip -q /tmp/deno.zip -d /usr/local/bin \
+    && rm /tmp/deno.zip \
+    && apt-get purge -y curl unzip && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 kura \
     && useradd --uid 1000 --gid kura --no-create-home --shell /usr/sbin/nologin kura \
@@ -55,5 +69,5 @@ EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD ["kura", "healthcheck"]
 
-# tini passes docker stop on to Kura and reaps ffmpeg processes.
+# tini passes docker stop on to Kura and reaps ffmpeg and yt-dlp processes.
 ENTRYPOINT ["tini", "--", "kura"]

@@ -43,6 +43,12 @@
 /* Buttons. One state language everywhere: hover lifts to --hover, what is picked shows the
    accent, what cannot be used fades to 40 %. */
 
+.button:enabled:active,
+.primary:enabled:active,
+.ghost:enabled:active {
+  transform: scale(0.97);
+}
+
 .button,
 .primary,
 .ghost {
@@ -57,12 +63,13 @@
   transition:
     background var(--fast),
     border-color var(--fast),
-    opacity var(--fast);
+    opacity var(--fast),
+    transform 120ms ease-out;
 }
 
 .button:hover,
 .ghost:hover {
-  background: var(--hover);
+  background: var(--hover-fill);
 }
 
 .primary {
@@ -230,6 +237,74 @@
 .card {
   display: block;
   border-radius: var(--radius-cover);
+  perspective: 700px;
+}
+
+/* A cover leans towards the pointer, lifts, and a glare follows the pointer across it. */
+.lift {
+  position: relative;
+  display: block;
+  border-radius: var(--radius-cover);
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition:
+    transform 500ms var(--ease),
+    box-shadow 400ms var(--ease);
+}
+
+.lift::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    circle at var(--gx, 50%) var(--gy, 0%),
+    rgb(255 255 255 / 30%),
+    transparent 45%
+  );
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%);
+  opacity: 0;
+  mix-blend-mode: overlay;
+  transition: opacity 300ms var(--ease);
+  pointer-events: none;
+}
+
+.card:hover .lift {
+  transition:
+    transform 120ms linear,
+    box-shadow 400ms var(--ease);
+  box-shadow:
+    0 22px 40px -18px rgb(0 0 0 / 90%),
+    0 0 40px -14px var(--glow);
+}
+
+.card:hover .lift::after {
+  opacity: 1;
+}
+
+/* A cover under the pointer: a soft violet glow beneath it. */
+.card[data-lit] .lift {
+  box-shadow:
+    0 22px 40px -18px rgb(0 0 0 / 90%),
+    0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent),
+    0 10px 36px -12px var(--glow);
+}
+
+/* While titles load: covers shimmer in a wave. */
+.skeleton {
+  list-style: none;
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 5%) 50%, transparent 70%)
+    var(--surface);
+  background-size: 300% 100%;
+  animation: shimmer 1.6s var(--ease) infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
 }
 
 .cover {
@@ -246,9 +321,7 @@
   transition: opacity var(--fast);
 }
 
-.card:hover .cover {
-  opacity: 0.8;
-}
+
 
 .cardTitle {
   display: block;
@@ -272,8 +345,17 @@
   left: 0;
   bottom: -1px;
   height: 2px;
-  background: var(--accent);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--accent));
+  background-size: 200% 100%;
+  box-shadow: 0 0 10px var(--glow);
   transition: width 400ms linear;
+  animation: flow 2.4s linear infinite;
+}
+
+@keyframes flow {
+  to {
+    background-position: -200% 0;
+  }
 }
 
 @media (max-width: 720px) {

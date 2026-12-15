@@ -9,8 +9,8 @@ use std::{
 };
 
 use kura_domain::{
-    Account, ApiKey, EpisodeId, Invite, Job, Language, Mail, Picked, Request, RequestState, Role,
-    Settings, SiteId, Theme, User, UserEntry,
+    Account, ApiKey, EpisodeId, Invite, Job, Language, Mail, Picked, QueueAction, Request,
+    RequestState, Role, Settings, SiteId, Theme, User, UserEntry,
 };
 use rusqlite::{Connection, OptionalExtension, Row, functions::FunctionFlags, params, types::Type};
 use rusqlite_migration::{M, Migrations};
@@ -195,6 +195,26 @@ CREATE TABLE tmdb_titles (
 );
 ";
 
+// Operator state is independent of settings edits. Keep the two hot paths small
+// even when years of cleared library history remain in jobs.
+const QUEUE_CONTROL: &str = "
+CREATE TABLE queue_control (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    paused INTEGER NOT NULL CHECK (paused IN (0, 1))
+);
+INSERT INTO queue_control VALUES (1, 0);
+CREATE INDEX jobs_visible ON jobs(id) WHERE hidden = 0;
+CREATE INDEX jobs_waiting ON jobs(id) WHERE state = 'queued';
+";
+
+/// Kura's own ASCII scene becomes every account's background. Saved themes
+/// switch to it, also those that showed no background, since none was the default before.
+/// It joins each list when the theme is read (`Theme::with_kura_scene`).
+const KURA_SCENE_DEFAULT: &str = "
+UPDATE users SET theme = json_set(theme, '$.ascii', json('true'), '$.ascii_piece', 'kura')
+WHERE theme IS NOT NULL AND json_valid(theme);
+";
+
 /// What became of an invite link that someone used to create an account.
 #[derive(Debug, PartialEq)]
 pub enum Redeemed {
@@ -315,6 +335,8 @@ impl Store {
             M::up(AUTO_SYNC_REPORT),
             M::up(PASTED_LINK),
             M::up(SEERR),
+            M::up(QUEUE_CONTROL),
+            M::up(KURA_SCENE_DEFAULT),
         ])
         .to_latest(&mut conn)?;
         Ok(Self {
@@ -323,7 +345,7 @@ impl Store {
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
-        // Every method is a single statement, so a panic elsewhere leaves nothing half-written.
+        // Writes use single statements or transactions that roll back on drop.
         self.conn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -410,8 +432,9 @@ impl Store {
                         email: row.get(3)?,
                         // Missing fields fall back to the defaults.
                         theme: theme
-                            .and_then(|json| serde_json::from_str(&json).ok())
-                            .unwrap_or_default(),
+                            .and_then(|json| serde_json::from_str::<Theme>(&json).ok())
+                            .unwrap_or_default()
+                            .with_kura_scene(),
                         pending_email: row.get(6)?,
                         ask_email: row.get::<_, Option<String>>(3)?.is_none()
                             && !row.get::<_, bool>(5)?
@@ -1034,10 +1057,25 @@ impl Store {
     /// episode is queued again with the new choices, a done one too with `replace_done`;
     /// `None` means it is already queued, running or done.
     pub fn enqueue(&self, new: &NewJob) -> Result<Option<i64>> {
-        Ok(self
-            .conn()
-            .query_row(
-                "INSERT INTO jobs (site, slug, season, episode, series_title, user_id,
+        Self::insert_job(&self.conn(), new)
+    }
+
+    /// The entire selection is committed together, or rolled back on the first failure.
+    /// A duplicate is a successful no-op and does not increase the count.
+    pub fn enqueue_many(&self, jobs: &[NewJob<'_>]) -> Result<usize> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut queued = 0;
+        for new in jobs {
+            queued += usize::from(Self::insert_job(&tx, new)?.is_some());
+        }
+        tx.commit()?;
+        Ok(queued)
+    }
+
+    fn insert_job(conn: &Connection, new: &NewJob<'_>) -> Result<Option<i64>> {
+        let mut insert = conn.prepare_cached(
+            "INSERT INTO jobs (site, slug, season, episode, series_title, user_id,
                                    language, hoster, dir, queued_at, imdb_id, replaces)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13)
                  ON CONFLICT (site, slug, season, episode) DO UPDATE
@@ -1048,6 +1086,9 @@ impl Store {
                          replaces = excluded.replaces
                      WHERE state IN ('failed', 'cancelled') OR (?12 AND state = 'done')
                  RETURNING id",
+        )?;
+        Ok(insert
+            .query_row(
                 params![
                     new.episode.site.as_str(),
                     new.episode.slug,
@@ -1288,6 +1329,67 @@ impl Store {
             .optional()?)
     }
 
+    pub fn queue_paused(&self) -> Result<bool> {
+        Ok(self
+            .conn()
+            .query_row("SELECT paused FROM queue_control", [], |row| row.get(0))?)
+    }
+
+    pub fn set_queue_paused(&self, paused: bool) -> Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE queue_control SET paused = ?1 WHERE paused <> ?1",
+            [paused],
+        )? != 0)
+    }
+
+    pub fn visible_jobs(&self) -> Result<Vec<Job>> {
+        self.read_jobs("WHERE hidden = 0", [])
+    }
+
+    pub fn job(&self, id: i64) -> Result<Option<Job>> {
+        Ok(self.read_jobs("WHERE id = ?1", [id])?.pop())
+    }
+
+    /// One statement, including the state check. Duplicate or stale IDs are harmless.
+    /// json_each keeps the parameter count constant even for very long series.
+    pub fn update_queue(
+        &self,
+        action: QueueAction,
+        ids: &[i64],
+        user: i64,
+        now: i64,
+    ) -> Result<Vec<i64>> {
+        use QueueAction::*;
+        let (set, eligible) = match action {
+            Cancel => ("state = 'cancelled'", "state IN ('queued', 'running')"),
+            RetryFailed | RetryCancelled => (
+                "state = 'queued', progress = 0, error = NULL, user_id = ?2, queued_at = ?3",
+                if action == RetryFailed {
+                    "state = 'failed'"
+                } else {
+                    "state = 'cancelled'"
+                },
+            ),
+            ClearDone => ("hidden = 1", "state = 'done'"),
+            ClearFailed => ("hidden = 1", "state = 'failed'"),
+            ClearCancelled => ("hidden = 1", "state = 'cancelled'"),
+        };
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(&format!(
+            "UPDATE jobs SET {set} WHERE hidden = 0 AND {eligible}
+             AND id IN (SELECT value FROM json_each(?1)) RETURNING id"
+        ))?;
+        let ids = serde_json::to_string(ids)?;
+        let params = if matches!(action, RetryFailed | RetryCancelled) {
+            params![ids, user, now]
+        } else {
+            params![ids]
+        };
+        Ok(stmt
+            .query_map(params, |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Takes finished, failed and cancelled downloads off the queue page. Returns how many.
     pub fn hide_finished(&self) -> Result<usize> {
         Ok(self.conn().execute(
@@ -1298,9 +1400,25 @@ impl Store {
     }
 
     pub fn jobs(&self) -> Result<Vec<Job>> {
+        self.read_jobs("", [])
+    }
+
+    /// Includes cleared downloads. Their files are still part of the library.
+    pub fn finished_for(&self, site: SiteId, slug: &str) -> Result<Vec<Job>> {
+        self.read_jobs(
+            "WHERE site = ?1 AND slug = ?2 AND state = 'done'",
+            [site.as_str(), slug],
+        )
+    }
+
+    fn read_jobs(&self, filter: &str, values: impl rusqlite::Params) -> Result<Vec<Job>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(&format!("SELECT {JOB_COLUMNS} FROM jobs ORDER BY id"))?;
-        let jobs = stmt.query_map([], job)?.collect::<rusqlite::Result<_>>()?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {JOB_COLUMNS} FROM jobs {filter} ORDER BY id"
+        ))?;
+        let jobs = stmt
+            .query_map(values, job)?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(jobs)
     }
 
@@ -1311,7 +1429,8 @@ impl Store {
             .query_row(
                 &format!(
                     "UPDATE jobs SET state = 'running', started_at = unixepoch()
-                     WHERE id = (SELECT id FROM jobs WHERE state = 'queued' ORDER BY id LIMIT 1)
+                     WHERE id = (SELECT id FROM jobs WHERE state = 'queued'
+                                 AND (SELECT paused FROM queue_control) = 0 ORDER BY id LIMIT 1)
                      RETURNING {JOB_COLUMNS}"
                 ),
                 [],
@@ -1769,6 +1888,92 @@ mod tests {
     }
 
     #[test]
+    fn paused_queue_survives_restart_and_leaves_running_jobs_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kura.db");
+        let store = Store::open(&path).unwrap();
+        let admin = store
+            .create_user("admin", "hash", Role::Admin)
+            .unwrap()
+            .unwrap();
+        for n in 1..=2 {
+            store.enqueue(&new_job(&episode(n), admin.id)).unwrap();
+        }
+        let first = store.claim_next().unwrap().unwrap();
+        assert!(store.set_queue_paused(true).unwrap());
+        assert!(!store.set_queue_paused(true).unwrap());
+        assert_eq!(store.job(first.id).unwrap(), Some(first));
+        assert!(store.claim_next().unwrap().is_none());
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        reopened.requeue_interrupted().unwrap();
+        assert!(reopened.queue_paused().unwrap());
+        assert!(reopened.claim_next().unwrap().is_none());
+        assert!(reopened.set_queue_paused(false).unwrap());
+        assert_eq!(reopened.claim_next().unwrap().unwrap().episode, episode(1));
+    }
+
+    #[test]
+    fn batch_updates_are_scoped_to_the_requested_state_and_preserve_choices() {
+        use QueueAction::*;
+        let (store, admin) = store_with_admin();
+        let ids: Vec<_> = (1..=4)
+            .map(|n| {
+                store
+                    .enqueue(&new_job(&episode(n), admin.id))
+                    .unwrap()
+                    .unwrap()
+            })
+            .collect();
+        store.claim_next().unwrap();
+        store
+            .finish(ids[0], "/media/first", Language::GermanDub)
+            .unwrap();
+        store.claim_next().unwrap();
+        store.fail(ids[1], "try later").unwrap();
+        store.claim_next().unwrap();
+        let update = |action| store.update_queue(action, &ids, admin.id, 500).unwrap();
+        assert_eq!(update(Cancel).len(), 2);
+        assert!(update(Cancel).is_empty());
+        assert_eq!(update(ClearDone), ids[..1]);
+        assert_eq!(store.visible_jobs().unwrap().len(), 3);
+        assert_eq!(update(RetryFailed), [ids[1]]);
+        let retried = store.job(ids[1]).unwrap().unwrap();
+        assert_eq!(
+            (retried.error, retried.queued_at, retried.language),
+            (None, 500, Some(Language::GermanSub))
+        );
+        assert_eq!(
+            store
+                .update_queue(ClearCancelled, &[ids[2], ids[2], 999], admin.id, 500)
+                .unwrap(),
+            [ids[2]]
+        );
+        assert_eq!(update(RetryCancelled), [ids[3]]);
+        assert!(update(ClearFailed).is_empty());
+        assert_eq!(store.jobs().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn selections_commit_once_and_roll_back_together_on_error() {
+        let (store, admin) = store_with_admin();
+        let (first, next) = (episode(1), episode(2));
+        // A missing user violates the foreign key after the first insert.
+        let invalid = [new_job(&first, admin.id), new_job(&next, admin.id + 1)];
+        assert!(store.enqueue_many(&invalid).is_err());
+        assert!(store.jobs().unwrap().is_empty());
+
+        let valid = [
+            new_job(&first, admin.id),
+            new_job(&next, admin.id),
+            new_job(&first, admin.id),
+        ];
+        assert_eq!(store.enqueue_many(&valid).unwrap(), 2);
+        assert_eq!(store.enqueue_many(&valid).unwrap(), 0);
+        assert_eq!(store.jobs().unwrap().len(), 2);
+    }
+
+    #[test]
     fn queue_hands_out_jobs_in_order_and_skips_duplicates() {
         let (store, admin) = store_with_admin();
         let first = store
@@ -1890,6 +2095,45 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_saved_before_kuras_scene_gets_it_and_keeps_its_choice_of_scene() {
+        let (store, admin) = store_with_admin();
+        let old =
+            r#"{"music":true,"ascii":true,"ascii_piece":"snowfall","ascii_library":["snowfall"]}"#;
+        store
+            .conn()
+            .execute(
+                "UPDATE users SET theme = ?2 WHERE id = ?1",
+                params![admin.id, old],
+            )
+            .unwrap();
+        let theme = store.account(admin.id).unwrap().unwrap().theme;
+        assert_eq!(theme.ascii_library, ["kura", "snowfall"]);
+        assert_eq!(theme.ascii_piece, "snowfall");
+    }
+
+    #[test]
+    fn the_migration_turns_every_saved_theme_to_kuras_scene() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, theme TEXT);
+             INSERT INTO users VALUES (1, '{\"ascii\":false,\"ascii_piece\":\"snowfall\"}');
+             INSERT INTO users VALUES (2, NULL);",
+        )
+        .unwrap();
+        conn.execute_batch(KURA_SCENE_DEFAULT).unwrap();
+        let theme: String = conn
+            .query_row("SELECT theme FROM users WHERE id = 1", [], |row| row.get(0))
+            .unwrap();
+        let theme: Theme = serde_json::from_str(&theme).unwrap();
+        assert!(theme.ascii);
+        assert_eq!(theme.ascii_piece, "kura");
+        let none: Option<String> = conn
+            .query_row("SELECT theme FROM users WHERE id = 2", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(none, None);
+    }
+
+    #[test]
     fn accounts_can_be_renamed_and_keep_email_and_theme() {
         let (store, admin) = store_with_admin();
         let other = store.create_user("sam", "h", Role::User).unwrap().unwrap();
@@ -1987,6 +2231,21 @@ mod tests {
         assert_eq!((jobs[0].hidden, jobs[1].hidden), (true, false));
         assert_eq!(jobs[0].language, Some(Language::GermanSub));
         assert_eq!((jobs[0].dir.as_str(), jobs[0].queued_at), ("/media", 100));
+
+        let finished = store.finished_for(SiteId::AniWorld, "frieren").unwrap();
+        assert_eq!(finished, jobs[..1]);
+        assert!(
+            store
+                .finished_for(SiteId::SerienStream, "frieren")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .finished_for(SiteId::AniWorld, "other")
+                .unwrap()
+                .is_empty()
+        );
 
         // A cleared download is still done, so it is not queued again.
         assert_eq!(

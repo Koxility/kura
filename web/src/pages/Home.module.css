@@ -1,10 +1,101 @@
-.title {
+/* The kanji 蔵 in drifting ASCII, full width behind the wordmark, which sits on its foot. */
+.hero {
+  position: relative;
+  display: grid;
+  align-items: end;
+  height: clamp(220px, 30vh, 300px);
+  margin: -32px 0 28px;
+  isolation: isolate;
+}
+
+/* Without ASCII, the wordmark alone, as before. */
+.hero[data-ascii="false"] {
+  height: auto;
   margin: 24px 0 28px;
+}
+
+.hero[data-ascii="false"] .title {
+  text-shadow: none;
+}
+
+.hero .ascii {
+  position: absolute;
+  z-index: -1;
+  inset: 0 auto 0 50%;
+  width: 100vw;
+  transform: translateX(-50%);
+}
+
+.title {
+  margin: 0;
   text-align: center;
   font-size: clamp(48px, 9vw, 88px);
   letter-spacing: -0.05em;
   line-height: 1;
+  text-shadow:
+    0 0 24px var(--bg),
+    0 0 48px var(--bg);
 }
+
+/* Random: on hover the word steps aside and a die fades in beside it, inside the button's own
+   padding, so the button never changes size. While a title is picked, the die rolls in the
+   middle. */
+.random {
+  position: relative;
+  padding-inline: 22px;
+}
+
+.label {
+  display: inline-block;
+  transition:
+    transform 260ms var(--ease),
+    opacity 200ms var(--ease);
+}
+
+.die {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  opacity: 0;
+  transform: translateX(-4px) rotate(-90deg) scale(0.8);
+  transition:
+    opacity 200ms var(--ease),
+    transform 360ms var(--ease);
+}
+
+.random:hover:enabled .label,
+.random:focus-visible .label {
+  transform: translateX(-8px);
+}
+
+.random:hover:enabled .die,
+.random:focus-visible .die {
+  opacity: 1;
+  transform: none;
+}
+
+.random[data-rolling="true"] .label {
+  opacity: 0;
+}
+
+.random[data-rolling="true"] .die {
+  right: calc(50% - 7px);
+  opacity: 1;
+  transform: none;
+  animation: roll 600ms linear infinite;
+}
+
+@keyframes roll {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 
 .genre {
   margin-top: 28px;
@@ -22,7 +113,7 @@
 }
 
 .episode:hover {
-  background: var(--hover);
+  background: var(--hover-fill);
 }
 
 .when {

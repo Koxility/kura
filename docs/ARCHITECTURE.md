@@ -12,7 +12,7 @@ AniWorld and SerienStream host no video. They list series and episodes and link 
         │  hoster page URL
         ▼
  ┌──────────────┐  hoster page → direct stream URL (HLS playlist or MP4) and required headers
- │ kura-hosters │  VOE, Vidoza, Filemoon, Doodstream, ...
+ │ kura-hosters │  VOE, Vidmoly, Filemoon, Doodstream, ...
  └──────────────┘
         │  stream URL
         ▼
@@ -34,6 +34,16 @@ AniWorld and SerienStream host no video. They list series and episodes and link 
 | `kura` | The binary: HTTP routes, authentication, live events, embedded frontend. |
 
 Dependencies point downwards only. The binary talks to `kura-core` and holds no logic of its own, so another front end (a bot, a CLI) can sit on the same core or on the JSON API.
+
+## Queue lifecycle
+
+The HTTP handlers in `crates/kura/src/api.rs` check roles and remove server paths from regular users' views. `GET /queue` keeps returning every job; `GET /queue/view` returns only the visible ones with the pause state, for clients that want that.
+
+`kura-core/src/queue.rs` resolves a series selection before opening a write transaction. The store uses a cached insert and the unique site, slug, season and episode key to skip duplicates. An error rolls back the complete selection. Library lookups still include cleared files, scoped to the requested title.
+
+Workers check the persistent pause flag in the SQL statement that claims a waiting job. The worker registry serializes claims with cancellation. A cancelled slot remains occupied until its task exits, so an immediate retry cannot race the previous attempt's cleanup. Running downloads finish during a pause. Jellyfin receives completed folders when the last worker exits, even when waiting jobs remain paused.
+
+Batch actions pass explicit job IDs and the expected state to one SQLite update. Only IDs returned by that update can trigger an abort. A changed batch emits a single queue notification. Separate worker transitions can emit their own notifications.
 
 ## Fallback
 

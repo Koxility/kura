@@ -3,6 +3,8 @@ import { type FormEvent, useState } from "react";
 import { api } from "../api";
 import ui from "../ui.module.css";
 import styles from "./Auth.module.css";
+import { KanjiAnchor } from "../fx/AsciiBackdrop";
+import { Decode } from "../fx/Decode";
 
 /** First-run setup or login; both take a name and a password. With a mail server set up, the
  *  login also offers a reset link for a forgotten password. */
@@ -41,7 +43,8 @@ function Login({
   return (
     <main className={styles.page}>
       <form className={styles.form} onSubmit={onSubmit}>
-        <h1>{setup ? "Set up Kura" : "Kura"}</h1>
+        <KanjiAnchor className={styles.art} />
+        <Decode as="h1" text={setup ? "Set up Kura" : "Kura"} />
         <p className={ui.lead}>
           {setup
             ? "Create the admin account. It manages settings and other users."
@@ -124,7 +127,8 @@ function Forgot({ onBack }: { onBack: () => void }) {
   return (
     <main className={styles.page}>
       <form className={styles.form} onSubmit={onSubmit}>
-        <h1>Kura</h1>
+        <KanjiAnchor className={styles.art} />
+        <Decode as="h1" text="Kura" />
         {ask.isSuccess ? (
           <p className={styles.sent} role="status">
             {ask.data.message}

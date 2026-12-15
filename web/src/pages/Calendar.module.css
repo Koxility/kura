@@ -28,7 +28,7 @@
 }
 
 .weekday:hover:not(:disabled) {
-  background: var(--hover);
+  background: var(--hover-fill);
   color: var(--text);
 }
 

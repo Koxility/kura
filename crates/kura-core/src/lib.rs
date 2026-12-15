@@ -12,15 +12,17 @@ mod mail;
 mod moved;
 mod naming;
 mod net;
+mod queue;
 mod requests;
 mod seerr;
 mod sync;
 mod theme;
+mod trailer;
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -29,15 +31,14 @@ pub use auth::{API_KEY_PREFIX, SESSION_TTL, check_email};
 pub use emails::{EMAIL_TTL, EmailChange};
 pub use invites::{INVITE_TTL, Registered};
 use kura_domain::{
-    CalendarDay, Episode, EpisodeId, Genre, HosterLink, Job, JobState, Language, Library,
-    NewEpisode, OutputFormat, RemovedTitle, Schedule, Series, SeriesSummary, Settings, SiteId,
-    SiteLogin, Stream, TitleRef,
+    CalendarDay, Episode, Genre, HosterLink, Job, Language, Library, NewEpisode, OutputFormat,
+    RemovedTitle, Schedule, Series, SeriesSummary, Settings, SiteId, SiteLogin, Stream, TitleRef,
 };
 use kura_download::{DownloadError, Progress};
 use kura_hosters::{Hoster, HosterError, SITE_GATE};
 pub use kura_sites::SiteError;
 use kura_sites::{AniWorld, SerienStream, Site};
-use kura_store::{NewJob, Store, StoreError};
+use kura_store::{Store, StoreError};
 pub use library::{Entry, LibraryRoot};
 pub use mail::RESET_TTL;
 pub use naming::{DEFAULT_TEMPLATE, default_template};
@@ -48,10 +49,7 @@ pub use seerr::{
 use serde::Serialize;
 pub use sync::{RunReport, SyncStatus, TitleCheck, TrackedTitle, Trigger, Waiting};
 pub use theme::{MOST_MUSIC_BYTES, Music};
-use tokio::{
-    sync::{Notify, broadcast},
-    task::AbortHandle,
-};
+use tokio::sync::{Notify, broadcast};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -212,7 +210,7 @@ pub struct Core {
     events: broadcast::Sender<Event>,
     /// Wakes the worker loop: something was queued, a download ended or settings changed.
     wake: Notify,
-    running: Mutex<HashMap<i64, AbortHandle>>,
+    running: Mutex<queue::Workers>,
     /// Every series of a site, kept for the random pick and the search suggestions.
     catalogs: Mutex<HashMap<SiteId, Catalog>>,
     /// Held per site while its full list is fetched, so callers at the same time share one fetch.
@@ -243,6 +241,8 @@ pub struct Core {
     setup_code: Mutex<Option<String>>,
     /// Series folders Jellyfin is asked to scan once the queue is empty.
     pending_scan: Mutex<jellyfin::Pending>,
+    /// Trailers being fetched, and where from.
+    trailers: trailer::Trailers,
     /// The folder of the database, which also holds the theme song.
     data_dir: Mutex<Option<PathBuf>>,
     /// One change to the song list at a time.
@@ -328,6 +328,7 @@ impl Core {
             links: Mutex::default(),
             setup_code: Mutex::default(),
             pending_scan: Mutex::default(),
+            trailers: trailer::Trailers::default(),
             data_dir: Mutex::default(),
             songs_lock: Mutex::default(),
             seerr: seerr::Kept::default(),
@@ -687,199 +688,6 @@ impl Core {
         Ok(self.store.save_settings(&settings)?)
     }
 
-    // Queue
-
-    pub fn jobs(&self) -> Result<Vec<Job>> {
-        Ok(self.store.jobs()?)
-    }
-
-    /// Queues episodes and returns how many were new. Episodes that are already queued,
-    /// running or downloaded are skipped; a finished download whose file is gone is queued
-    /// again.
-    pub async fn enqueue(
-        &self,
-        site: SiteId,
-        slug: &str,
-        selection: Selection,
-        choices: &Choices,
-        user_id: i64,
-    ) -> Result<usize> {
-        let source = self.site(site)?;
-        self.check_choices(choices)?;
-        let dir = library_dir(&self.store.settings()?, site, choices.library.as_deref())?;
-
-        let series = source.series(slug).await?;
-        // The site's own ID wins; without one, the user's answer, else none.
-        let imdb_id = series
-            .imdb_id
-            .as_deref()
-            .or(choices.imdb_id.as_deref())
-            .unwrap_or("none");
-        let (seasons, mut episodes) = match selection {
-            Selection::Series => (series.seasons.clone(), Vec::new()),
-            // Also a request stored before the limits existed is checked when it is accepted.
-            Selection::Picked { seasons, episodes } => check_picked(seasons, episodes)?,
-        };
-        for season in seasons {
-            let listed = source.episodes(slug, season).await?;
-            episodes.extend(listed.iter().map(|episode| (season, episode.number)));
-        }
-        if episodes.is_empty() {
-            return Err(CoreError::Invalid("nothing was selected"));
-        }
-
-        // The queue and the libraries as they are now: a finished download whose file was
-        // deleted since, and that is not in a library folder either, is downloaded again
-        // instead of being skipped as done.
-        self.forget_scan();
-        let present = self.downloaded_episodes(site, slug, &series.summary.title, Some(imdb_id))?;
-        let jobs = self.store.jobs()?;
-        let gone = |season: u32, number: u32| {
-            jobs.iter().any(|job| {
-                job.state == JobState::Done
-                    && job.episode.site == site
-                    && job.episode.slug == slug
-                    && (job.episode.season, job.episode.number) == (season, number)
-                    && !downloaded::on_disk(job)
-            }) && !present.contains(&(season, number))
-        };
-
-        let mut queued = 0;
-        for (season, number) in episodes {
-            let episode = EpisodeId {
-                site,
-                slug: slug.to_owned(),
-                season,
-                number,
-            };
-            let new = NewJob {
-                episode: &episode,
-                series_title: &series.summary.title,
-                user_id: Some(user_id),
-                language: choices.language,
-                hoster: choices.hoster.as_deref(),
-                dir: &dir,
-                imdb_id: Some(imdb_id),
-                now: auth::now(),
-                replace_done: gone(season, number),
-                replaces: &[],
-            };
-            // An episode picked twice, alone and with its season, is queued once.
-            queued += usize::from(self.store.enqueue(&new)?.is_some());
-        }
-        self.changed();
-        Ok(queued)
-    }
-
-    /// Queues a failed or cancelled download again, with the choices it had. Returns whether
-    /// it was queued.
-    pub fn retry(&self, id: i64, user_id: i64) -> Result<bool> {
-        let jobs = self.store.jobs()?;
-        let job = jobs.iter().find(|job| job.id == id);
-        let job = job.ok_or(CoreError::UnknownJob)?;
-        let queued = self.requeue(job, Some(user_id))?;
-        self.changed();
-        Ok(queued)
-    }
-
-    /// Queues a failed or cancelled download again with the choices it had.
-    fn requeue(&self, job: &Job, user_id: Option<i64>) -> Result<bool> {
-        let queued = self.store.enqueue(&NewJob {
-            episode: &job.episode,
-            series_title: &job.series_title,
-            user_id,
-            language: job.language,
-            hoster: job.hoster.as_deref(),
-            dir: &job.dir,
-            imdb_id: job.imdb_id.as_deref(),
-            now: auth::now(),
-            replace_done: false,
-            replaces: &job.replaces,
-        })?;
-        Ok(queued.is_some())
-    }
-
-    /// Every [`GATE_RETRY`], once nothing is waiting or running, queues the downloads that
-    /// met a site's captcha check again: first the oldest alone, as a probe, so a check that
-    /// is still on costs one request; once that one got through, all the others.
-    async fn retry_gated(self: Arc<Self>) {
-        let mut probe: Option<i64> = None;
-        loop {
-            tokio::time::sleep(GATE_RETRY).await;
-            match self.retry_gated_once(probe) {
-                Ok(next) => probe = next,
-                Err(err) => {
-                    tracing::warn!("could not queue downloads again after the check: {err}")
-                }
-            }
-        }
-    }
-
-    /// One round of [`Core::retry_gated`]; returns the probe now out.
-    fn retry_gated_once(&self, probe: Option<i64>) -> Result<Option<i64>> {
-        let jobs = self.store.jobs()?;
-        let busy = jobs
-            .iter()
-            .any(|job| matches!(job.state, JobState::Queued | JobState::Running));
-        if busy {
-            return Ok(probe);
-        }
-        let mut gated: Vec<&Job> = jobs
-            .iter()
-            .filter(|job| job.state == JobState::Failed && !job.hidden)
-            .filter(|job| job.error.as_deref().is_some_and(met_the_check))
-            .collect();
-        if gated.is_empty() {
-            return Ok(None);
-        }
-        gated.sort_by_key(|job| (job.queued_at, job.id));
-        let through = probe.is_some_and(|id| {
-            jobs.iter()
-                .any(|job| job.id == id && job.state == JobState::Done)
-        });
-        let next = if through {
-            tracing::info!(
-                "the check let a download through; queueing the {} others again",
-                gated.len()
-            );
-            for job in &gated {
-                self.requeue(job, None)?;
-            }
-            None
-        } else {
-            let oldest = gated[0];
-            tracing::info!(
-                "trying {} S{:02}E{:03} again after the site's check",
-                oldest.series_title,
-                oldest.episode.season,
-                oldest.episode.number,
-            );
-            self.requeue(oldest, None)?;
-            Some(oldest.id)
-        };
-        self.changed();
-        Ok(next)
-    }
-
-    /// Takes finished, failed and cancelled downloads off the queue page and returns how
-    /// many. They stay known, so nothing is downloaded twice.
-    pub fn clear_finished(&self) -> Result<usize> {
-        let cleared = self.store.hide_finished()?;
-        self.changed();
-        Ok(cleared)
-    }
-
-    /// Returns whether a queued or running download was cancelled.
-    pub fn cancel(&self, id: i64) -> Result<bool> {
-        let cancelled = self.store.cancel(id)?;
-        // Aborting drops the download, which stops ffmpeg and removes the partial file.
-        if let Some(download) = self.running().remove(&id) {
-            download.abort();
-        }
-        self.changed();
-        Ok(cancelled)
-    }
-
     /// Refuses a provider Kura cannot extract from and a malformed IMDb ID.
     fn check_choices(&self, choices: &Choices) -> Result<()> {
         let supported = |name: &String| self.hosters.iter().any(|hoster| hoster.name() == name);
@@ -894,67 +702,6 @@ impl Core {
             return Err(CoreError::Invalid("an IMDb ID looks like tt0388629"));
         }
         Ok(())
-    }
-
-    fn changed(&self) {
-        // Nobody listening is fine.
-        let _ = self.events.send(Event::QueueChanged);
-        self.wake.notify_one();
-    }
-
-    fn running(&self) -> MutexGuard<'_, HashMap<i64, AbortHandle>> {
-        self.running.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    // Workers
-
-    /// Works through the queue until the store fails. Run it once, for the life of the server.
-    pub async fn run(self: Arc<Self>) -> Result<()> {
-        self.store.requeue_interrupted()?;
-        tokio::spawn(self.clone().retry_gated());
-        loop {
-            // Read every round, so a changed setting applies without a restart.
-            let parallel = usize::from(self.store.settings()?.parallel.max(1));
-            while self.running().len() < parallel {
-                let Some(job) = self.store.claim_next()? else {
-                    break;
-                };
-                self.start(job);
-            }
-            // Nothing queued and nothing running: the batch is through, also when some of it
-            // failed, so Jellyfin scans what arrived, once.
-            if self.running().is_empty() {
-                self.queue_drained();
-            }
-            self.wake.notified().await;
-        }
-    }
-
-    fn start(self: &Arc<Self>, job: Job) {
-        let core = self.clone();
-        let id = job.id;
-        // Held until the entry exists, so a download that ends at once still finds it.
-        let mut running = self.running();
-        let download = tokio::spawn(async move {
-            let saved = match core.process(&job).await {
-                Ok((path, language)) => {
-                    // Before Jellyfin hears of the folder, so it reads the episode afresh.
-                    core.remove_replaced(&job, &path);
-                    // The new file should show as downloaded at once.
-                    core.forget_scan();
-                    core.note_new_file(&path);
-                    core.store.finish(id, &path.to_string_lossy(), language)
-                }
-                Err(reason) => core.store.fail(id, &reason),
-            };
-            if let Err(err) = saved {
-                tracing::error!("could not save the result of download {id}: {err}");
-            }
-            core.running().remove(&id);
-            core.changed();
-        });
-        running.insert(id, download.abort_handle());
-        let _ = self.events.send(Event::QueueChanged);
     }
 
     /// Downloads one episode. Languages are tried in order and, within a language, hosters in
@@ -980,14 +727,12 @@ impl Core {
         let format = settings.output_format;
         let template = naming::effective_template(&settings);
         // Later episodes join the folder earlier ones went to, also from older layouts.
-        let jobs = self.store.jobs().map_err(|err| err.to_string())?;
+        let jobs = self
+            .store
+            .finished_for(job.episode.site, &job.episode.slug)
+            .map_err(|err| err.to_string())?;
         let existing = jobs
             .iter()
-            .filter(|other| {
-                other.state == JobState::Done
-                    && other.episode.site == job.episode.site
-                    && other.episode.slug == job.episode.slug
-            })
             .filter_map(|other| downloaded::series_folder(Path::new(other.path.as_deref()?)))
             .find(|folder| folder.is_dir());
         // The name carries the language, which is only known once a link is picked.
@@ -1137,6 +882,7 @@ impl Core {
             fresh_link: matches!(err, HosterError::Expired),
             check: matches!(err, HosterError::SiteGate),
         })?;
+        self.note_target(id, target);
         let mut report = |progress: Progress| self.report(id, progress);
         let done = self
             .downloader

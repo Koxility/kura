@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { api, type CalendarDay, type CalendarEntry, type Language, statusQuery } from "../api";
 import { Flag } from "../Flag";
 import ui from "../ui.module.css";
+import { Decode } from "../fx/Decode";
 import styles from "./Calendar.module.css";
 
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -34,7 +35,7 @@ export function CalendarPage() {
 
   return (
     <>
-      <h1>Calendar</h1>
+      <Decode as="h1" text="Calendar" />
       <p className={ui.lead}>
         When new episodes come out on AniWorld. Times are approximate and in German time.
       </p>

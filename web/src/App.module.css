@@ -22,9 +22,25 @@
 }
 
 .wordmark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: var(--size-l);
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+
+.mark {
+  transition:
+    color 300ms var(--ease),
+    transform 500ms var(--spring),
+    filter 300ms var(--ease);
+}
+
+.wordmark:hover .mark {
+  color: var(--accent);
+  transform: rotate(-8deg) scale(1.1);
+  filter: drop-shadow(0 0 8px var(--glow));
 }
 
 /* A newer release exists: small, quiet, next to the name. */
@@ -69,10 +85,35 @@
   color: var(--text);
 }
 
-/* The current page: accent text over a thin accent line. */
+/* The current page: a pill behind its link, which slides over from the last page. */
 .link[aria-current="page"] {
   color: var(--text);
+}
+
+.links {
+  position: relative;
+}
+
+.links::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  height: 32px;
+  margin-top: -16px;
+  width: var(--pill-w, 0);
+  border-radius: var(--radius);
   background: var(--hover);
+  opacity: var(--pill-o, 0);
+  transform: translateX(var(--pill-x, 0));
+  transition:
+    transform 420ms var(--spring),
+    width 420ms var(--spring);
+  pointer-events: none;
+}
+
+.link {
+  position: relative;
 }
 
 .icon {
@@ -203,4 +244,10 @@
   color: var(--bg);
   font-size: var(--size-xs);
   font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .links::before {
+    top: calc(50% - 4px);
+  }
 }

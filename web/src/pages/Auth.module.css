@@ -10,6 +10,12 @@
   max-width: 360px;
 }
 
+/* The kanji 蔵 drifting above the name; the name sits on its foot. */
+.form .art {
+  height: 210px;
+  margin-bottom: -48px;
+}
+
 /* The name and its note sit centred above the fields. */
 .form > h1,
 .form > p {
@@ -17,8 +23,12 @@
 }
 
 .form > h1 {
+  position: relative;
   font-size: clamp(40px, 8vw, 56px);
   letter-spacing: -0.05em;
+  text-shadow:
+    0 0 20px var(--bg),
+    0 0 40px var(--bg);
 }
 
 /* "Forgot password?" and "Back to login" under the form. */

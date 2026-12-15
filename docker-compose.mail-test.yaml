@@ -1,0 +1,17 @@
+# A test mail server next to Kura, to try password resets without a real mailbox.
+# Start it together with Kura:
+#   docker compose -f docker-compose.yaml -f docker-compose.mail-test.yaml up -d
+# Then in Kura, Settings → Administration → Mail:
+#   Mail server: mailpit      Port: 1025      Encryption: None (no user name, no password)
+#   Sender: Kura <kura@test.local>      Kura's address: http://<this machine>:8787
+# Save: the login page now offers "Forgot password?".
+# Every mail Kura sends, reset and confirmation links included, shows up in the inbox at
+# http://<this machine>:8025. Nothing leaves the machine. Not for real use.
+
+services:
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: kura-mailpit
+    restart: unless-stopped
+    ports:
+      - "8025:8025"   # the inbox in the browser

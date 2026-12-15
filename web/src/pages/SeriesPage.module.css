@@ -1,8 +1,64 @@
+/* The cover, huge, blurred and dim behind the top of the page: each title tints its page. */
+.backdrop {
+  position: absolute;
+  z-index: -1;
+  top: 56px;
+  left: 0;
+  right: 0;
+  height: 640px;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(180deg, #000 0%, rgb(0 0 0 / 55%) 45%, transparent 100%);
+}
+
+.backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 30%;
+  filter: blur(70px) saturate(1.5);
+  opacity: 0.32;
+  transform: scale(1.3);
+  animation: bloom 1.4s var(--ease) both;
+}
+
+@keyframes bloom {
+  from {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+
+.sources a {
+  transition: color var(--fast);
+}
+
+.sources a:hover {
+  color: var(--accent);
+}
+
 .header {
+  position: relative;
   display: flex;
   gap: 32px;
   align-items: flex-start;
   justify-content: center;
+}
+
+/* Beside the cover, the text reads from the left, in a column of fixed width: content that
+   changes while the page settles (the title writing itself in, the cover loading) never
+   moves the header around. */
+.header > div {
+  flex: 1;
+  min-width: 0;
+  max-width: 720px;
 }
 
 /* Beside the cover, the text reads from the left. */
@@ -22,6 +78,16 @@
   border-radius: var(--radius-cover);
   background: var(--surface);
   object-fit: cover;
+  box-shadow:
+    0 30px 60px -24px rgb(0 0 0 / 90%),
+    0 0 0 1px rgb(255 255 255 / 8%);
+  animation: rise 700ms var(--ease) both;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+  }
 }
 
 .description {
@@ -68,7 +134,7 @@
 }
 
 .seasonToggle:hover {
-  background: var(--hover);
+  background: var(--hover-fill);
 }
 
 .chevron {
@@ -182,4 +248,9 @@
   flex: none;
   width: 18px;
   margin-right: -6px;
+}
+
+/* An episode row picks its episode with a click anywhere on it. */
+.episode {
+  cursor: pointer;
 }

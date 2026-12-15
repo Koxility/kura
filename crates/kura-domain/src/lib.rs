@@ -74,6 +74,18 @@ text_enum! {
     }
 }
 
+/// A batch only affects visible jobs still in the indicated state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueAction {
+    Cancel,
+    RetryFailed,
+    RetryCancelled,
+    ClearDone,
+    ClearFailed,
+    ClearCancelled,
+}
+
 /// A series as it appears in search results and lists.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SeriesSummary {
@@ -379,8 +391,13 @@ pub struct Theme {
     pub ascii_library: Vec<String>,
 }
 
+/// Kura's own scene: the kanji 蔵 over drifting ASCII dust, drawn by the web app itself
+/// rather than taken from ascii.rest. Every account has it and starts with it.
+pub const KURA_SCENE: &str = "kura";
+
 /// The scenes every account starts with.
-pub const DEFAULT_ASCII_LIBRARY: [&str; 8] = [
+pub const DEFAULT_ASCII_LIBRARY: [&str; 9] = [
+    KURA_SCENE,
     "misty-forest",
     "tokyo-rain",
     "night-coast",
@@ -397,10 +414,21 @@ impl Default for Theme {
             music: true,
             song: None,
             volume: 50,
-            ascii: false,
-            ascii_piece: DEFAULT_ASCII_LIBRARY[0].to_owned(),
+            ascii: true,
+            ascii_piece: KURA_SCENE.to_owned(),
             ascii_library: DEFAULT_ASCII_LIBRARY.map(String::from).to_vec(),
         }
+    }
+}
+
+impl Theme {
+    /// The same theme with Kura's own scene first in its list, for themes saved before it
+    /// existed.
+    pub fn with_kura_scene(mut self) -> Self {
+        if !self.ascii_library.iter().any(|name| name == KURA_SCENE) {
+            self.ascii_library.insert(0, KURA_SCENE.to_owned());
+        }
+        self
     }
 }
 
@@ -451,6 +479,9 @@ pub struct Settings {
     pub backdrop: Backdrop,
     /// Kura's Seerr API, for Jellyfin front ends such as Pelagica.
     pub seerr: Seerr,
+    /// Each downloaded title also gets its trailer, in a `trailers` folder next to its
+    /// seasons, where Jellyfin plays it.
+    pub trailers: bool,
 }
 
 /// Kura answering as a Seerr server, so Pelagica can show and request titles. Titles come
@@ -653,6 +684,7 @@ impl Default for Settings {
             aniworld: SiteLogin::default(),
             backdrop: Backdrop::default(),
             seerr: Seerr::default(),
+            trailers: true,
         }
     }
 }

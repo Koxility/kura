@@ -24,12 +24,14 @@ Kura (蔵, "storehouse") is a self-hosted web app. You browse AniWorld and Serie
 
 - A home page per site with search, genres that keep loading as you scroll, new and popular titles, and a random pick.
 - A page per title with its seasons as a tree: open a season, tick episodes or whole seasons, download the selection or everything.
+- Search suggestions with each title's cover, and Kura's own animated ASCII background (the kanji 蔵), which can be switched off.
 
 **Download** — reliable, several at a time.
 
 - Language and provider per download, or Kura's fallback through your preferred order (German dub, German sub, English sub; VOE, Vidmoly, Filemoon, Doodstream).
 - A queue with live progress, one entry per title ("2 of 4 episodes downloaded"), filters, search and sort.
 - mkv or mp4, copied by ffmpeg without re-encoding.
+- Each title's trailer in its `trailers` folder, for Jellyfin's Trailers, from TMDB or MyAnimeList via yt-dlp.
 
 **Keep** — a tidy library that stays current.
 
@@ -135,6 +137,7 @@ The web app talks to a JSON API under `/api/v1`, authenticated with the session 
 | `GET /series/{site}/{slug}` | A title with its seasons |
 | `GET /series/{site}/{slug}/seasons/{n}` | Episodes of a season |
 | `GET /queue`, `POST /queue` | The queue; queue episodes (admin) |
+| `PUT /queue/pause`, `POST /queue/batch` | Pause or resume the queue, act on many downloads at once (admin) |
 | `GET /requests`, `POST /requests` | Requests |
 | `GET /events` | Live progress as Server-Sent Events |
 

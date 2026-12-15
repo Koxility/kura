@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, type Entry, formatBytes, type LibraryRoot } from "../api";
 import { Check } from "../Check";
 import ui from "../ui.module.css";
+import { Decode } from "../fx/Decode";
 import styles from "./Library.module.css";
 
 /** The libraries as a folder tree that opens in place. */
@@ -11,7 +12,7 @@ export function LibraryPage() {
 
   return (
     <>
-      <h1>Library</h1>
+      <Decode as="h1" text="Library" />
       {roots.isError && (
         <p className={ui.error} role="alert">
           {roots.error.message}

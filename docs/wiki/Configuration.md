@@ -51,6 +51,10 @@ The folders above the file are fixed; see [[Folder Structure|Folder-Structure]].
 
 `mkv` or `mp4`. The stream is copied as it is, without re-encoding, so both are fast and lossless.
 
+### Trailers
+
+On by default. Once the first episode of a title is downloaded, Kura also fetches its trailer into a `trailers` folder next to its seasons (`<Title> [imdbid-…]/trailers/<Title> - Trailer.mkv`), where Jellyfin shows it under Trailers. With a TMDB key (set under Pelagica), the trailer comes from TMDB by the title's IMDb ID, German before English before Japanese; without one, anime get theirs from MyAnimeList (Jikan), only when the name matches exactly. Trailers are downloaded from YouTube with [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the Docker image brings along with Deno, the JavaScript runtime it needs. Running from source, install both yourself, or point `KURA_YTDLP` at yt-dlp. A title whose `trailers` folder has a video is left alone; a failed trailer never holds up the episodes and only leaves a line in the log.
+
 ### Downloads at the same time
 
 1 to 16, default 4.
@@ -114,7 +118,7 @@ Every account changes its name (five times in a row, then it has to wait a littl
 Per account:
 
 - **Background music** (on by default): plays the chosen **Song** on a loop at the chosen **Volume** while Kura is open. Kura ships without songs; admins add MP3s here (at most 20 MB each, named after the file), which stay in the data folder, and every account picks from them. Browsers start sound only after the first click or key on the page.
-- **ASCII background** (off by default): a faint animated scene from [ascii.rest](https://ascii.rest) behind the pages, picked from your own list. Paste the link of any piece (e.g. `https://ascii.rest/aurora-fjord/`) to add it; pieces with colour keep it, washed out. Every piece ships with Kura, so nothing is loaded from ascii.rest.
+- **ASCII background** (on by default): a faint animated scene behind the pages. The default is Kura's own: the kanji 蔵 in drifting ASCII, which brightens around the pointer. You can pick a scene from [ascii.rest](https://ascii.rest) from your own list instead, or switch the background off. Paste the link of any piece (e.g. `https://ascii.rest/aurora-fjord/`) to add it; pieces with colour keep it, washed out. Every piece ships with Kura, so nothing is loaded from ascii.rest.
 - **Readability over the background** (admins, for all accounts): *Frosted glass* (default) softens and dims the picture behind a sheet of glass; *Text halo* keeps the picture sharp and gives letters a dark glow.
 
 ## Settings → Administration (admins)

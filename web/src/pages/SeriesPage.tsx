@@ -15,11 +15,13 @@ import {
   type Series,
   settingsQuery,
   siteNames,
+  siteUrl,
   statusQuery,
   supportedHosters,
 } from "../api";
 import { Check } from "../Check";
 import ui from "../ui.module.css";
+import { Decode, Spinner } from "../fx/Decode";
 import styles from "./SeriesPage.module.css";
 
 /** A title with its seasons as a tree. Admins download, users request. */
@@ -139,7 +141,7 @@ export function SeriesPage() {
     onSettled: () => client.invalidateQueries({ queryKey: ["settings"] }),
   });
 
-  if (series.isPending) return <p className={ui.notice}>Loading…</p>;
+  if (series.isPending) return <Spinner label="Reading the title page" />;
   if (series.isError) {
     return (
       <p className={ui.error} role="alert">
@@ -191,16 +193,30 @@ export function SeriesPage() {
         </svg>
       </button>
 
+      {summary.cover_url && (
+        <div className={styles.backdrop} aria-hidden="true">
+          <img src={summary.cover_url} alt="" referrerPolicy="no-referrer" />
+        </div>
+      )}
       <header className={styles.header}>
         {summary.cover_url && (
           <img className={styles.cover} src={summary.cover_url} alt="" referrerPolicy="no-referrer" />
         )}
         <div>
-          <p className={ui.muted}>
-            {siteNames[summary.site]}
-            {imdb_id && ` · ${imdb_id}`}
+          <p className={`${ui.muted} ${styles.sources}`}>
+            <a href={siteUrl(summary.site, summary.slug)} target="_blank" rel="noreferrer">
+              {siteNames[summary.site]} ↗
+            </a>
+            {imdb_id && (
+              <>
+                <span aria-hidden="true">·</span>
+                <a href={`https://www.imdb.com/title/${imdb_id}/`} target="_blank" rel="noreferrer">
+                  IMDb {imdb_id} ↗
+                </a>
+              </>
+            )}
           </p>
-          <h1>{summary.title}</h1>
+          <Decode as="h1" text={summary.title} />
           {description && <p className={`${ui.lead} ${styles.description}`}>{description}</p>}
         </div>
       </header>
@@ -371,8 +387,14 @@ function SeasonRow({
 
   return (
     <li>
-      <div className={styles.season}>
-        <button type="button" className={styles.seasonToggle} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <div className={styles.season} data-lens>
+        <button
+          type="button"
+          data-lens-skip
+          className={styles.seasonToggle}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
           <span className={styles.chevron} aria-hidden="true">
             {open ? "▾" : "▸"}
           </span>
@@ -386,9 +408,10 @@ function SeasonRow({
           )}
           {!whole && picked > 0 && <span className={ui.muted}>{picked} picked</span>}
         </button>
-        <label className={`${ui.check} ${styles.wholeCheck}`}>
+        <label className={`${ui.check} ${styles.wholeCheck}`} data-lens-skip>
           <span className={styles.wholeLabel}>Whole {season === 0 ? "films" : "season"}</span>
           <input
+            data-lens-skip
             type="checkbox"
             checked={whole}
             aria-label={`${seasonName(season)}, all episodes`}
@@ -404,12 +427,22 @@ function SeasonRow({
           {episodes.data?.map((episode) => {
             const key = `${season}:${episode.number}`;
             return (
-              <li key={episode.number} className={styles.episode}>
+              <li
+                key={episode.number}
+                className={styles.episode}
+                data-lens
+                // A click anywhere on the row picks the episode, as on its name.
+                onClick={(event) => {
+                  if (!(event.target as HTMLElement).closest("label, input, a, button"))
+                    event.currentTarget.querySelector("input")?.click();
+                }}
+              >
                 <span className={styles.status}>
                   {have.has(key) && <Check label={`${episodeCode(season, episode.number)} is downloaded`} />}
                 </span>
-                <label className={`${ui.check} ${ui.grow}`}>
+                <label className={`${ui.check} ${ui.grow}`} data-lens-skip>
                   <input
+                    data-lens-skip
                     type="checkbox"
                     checked={whole || single.includes(key)}
                     disabled={whole}
