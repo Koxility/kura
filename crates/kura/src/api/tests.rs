@@ -530,6 +530,15 @@ async fn the_web_app_is_cached_by_content_and_compressed() {
     assert_eq!(again.status(), 304);
     assert_eq!(again.headers()["etag"], tag.as_str());
 
+    let missing = server
+        .http
+        .get(format!("{}/assets/old-build.js", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+    assert_eq!(missing.headers()["cache-control"], "no-store");
+
     // Vite names its files after their content.
     let script = html
         .split('"')

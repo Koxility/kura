@@ -1,6 +1,5 @@
-import { useLiveQueue } from "./queue/useLiveQueue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useState } from "react";
+import { Component, type FormEvent, lazy, type ReactNode, Suspense, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
 import {
   type Account,
@@ -13,21 +12,23 @@ import {
 } from "./api";
 import styles from "./App.module.css";
 import { Auth } from "./pages/Auth";
-import { AutoSyncPage } from "./pages/AutoSync";
 import { ConfirmEmail } from "./pages/ConfirmEmail";
-import { CalendarPage } from "./pages/Calendar";
 import { Home } from "./pages/Home";
-import { LibraryPage } from "./pages/Library";
 import { LibrarySetup } from "./pages/LibrarySetup";
-import { Queue } from "./pages/Queue";
-import { Requests } from "./pages/Requests";
 import { Register } from "./pages/Register";
 import { ResetPassword } from "./pages/Reset";
-import { SeriesPage } from "./pages/SeriesPage";
-import { SettingsPage } from "./pages/Settings";
 import { Modal } from "./Modal";
+import { useLiveQueue } from "./queue/useLiveQueue";
 import { ThemeEffects } from "./ThemeEffects";
 import ui from "./ui.module.css";
+
+const AutoSyncPage = lazy(() => import("./pages/AutoSync").then((m) => ({ default: m.AutoSyncPage })));
+const CalendarPage = lazy(() => import("./pages/Calendar").then((m) => ({ default: m.CalendarPage })));
+const LibraryPage = lazy(() => import("./pages/Library").then((m) => ({ default: m.LibraryPage })));
+const Queue = lazy(() => import("./pages/Queue").then((m) => ({ default: m.Queue })));
+const Requests = lazy(() => import("./pages/Requests").then((m) => ({ default: m.Requests })));
+const SeriesPage = lazy(() => import("./pages/SeriesPage").then((m) => ({ default: m.SeriesPage })));
+const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
 
 const pages = [
   { path: "/", title: "Home" },
@@ -48,12 +49,17 @@ export function App() {
   if (pathname === "/register") return <Register />;
   // The link that confirms a new email address, likewise.
   if (pathname === "/confirm-email") return <ConfirmEmail />;
-  if (status.isPending) return null;
+  if (status.isPending) return <p className={styles.centered} role="status">Connecting to Kura…</p>;
   if (status.isError) {
     return (
-      <p className={styles.centered} role="alert">
-        Kura's server is not answering.
-      </p>
+      <div className={styles.centered} role="alert">
+        <div>
+          <p>Kura's server is not answering.</p>
+          <button type="button" className={ui.button} disabled={status.isFetching} onClick={() => status.refetch()}>
+            Try again
+          </button>
+        </div>
+      </div>
     );
   }
   if (!status.data.user) {
@@ -287,7 +293,27 @@ function Footer({ status }: { status: Status }) {
   );
 }
 
+// An open tab may still reference an old page chunk after the server updates.
+class PageBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className={ui.notice} role="alert">
+        <p>This page could not load. Reload to get the current version of Kura.</p>
+        <button type="button" className={ui.button} onClick={() => window.location.reload()}>
+          Reload
+        </button>
+      </div>
+    );
+  }
+}
+
 function Pages({ needsLibrary, user }: { needsLibrary: boolean; user: User }) {
+  const { pathname } = useLocation();
   return (
     <>
       {needsLibrary && (
@@ -295,21 +321,25 @@ function Pages({ needsLibrary, user }: { needsLibrary: boolean; user: User }) {
           An admin needs to set up a library before anything can be downloaded.
         </p>
       )}
-      <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/series/:site/:slug" element={<SeriesPage />} />
-          {user.role === "admin" && (
-            <>
-              <Route path="/library" element={<LibraryPage />} />
-              <Route path="/auto-sync" element={<AutoSyncPage />} />
-            </>
-          )}
-          <Route path="/settings/:section?/:part?" element={<SettingsPage user={user} />} />
-          <Route path="/calendar" element={<CalendarPage />} />
-          <Route path="/queue" element={<Queue admin={user.role === "admin"} />} />
-          <Route path="/requests" element={<Requests admin={user.role === "admin"} />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <PageBoundary key={pathname.split("/")[1]}>
+        <Suspense fallback={<p className={ui.notice} role="status">Loading…</p>}>
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/series/:site/:slug" element={<SeriesPage />} />
+            {user.role === "admin" && (
+              <>
+                <Route path="/library" element={<LibraryPage />} />
+                <Route path="/auto-sync" element={<AutoSyncPage />} />
+              </>
+            )}
+            <Route path="/settings/:section?/:part?" element={<SettingsPage user={user} />} />
+            <Route path="/calendar" element={<CalendarPage />} />
+            <Route path="/queue" element={<Queue admin={user.role === "admin"} />} />
+            <Route path="/requests" element={<Requests admin={user.role === "admin"} />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
+      </PageBoundary>
     </>
   );
 }

@@ -29,7 +29,7 @@ import {
   type UserEntry,
 } from "../api";
 import { Confirm, Modal } from "../Modal";
-import { pieceFromLink, pieceTitle } from "../ThemeEffects";
+import { pieceFromLink, pieceTitle } from "../pieces";
 import ui from "../ui.module.css";
 import styles from "./Settings.module.css";
 

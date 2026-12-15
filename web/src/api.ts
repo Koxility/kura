@@ -383,7 +383,10 @@ export async function api<T>(path: string, method = "GET", body?: unknown, signa
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 204) return undefined as T;
-  const data = await response.json().catch(() => null);
+  const data = await response.json().catch(() => {
+    if (response.ok) throw new ApiError("Kura returned an unreadable response.", response.status);
+    return null;
+  });
   if (!response.ok) {
     throw new ApiError(data?.error ?? `The request failed (${response.status}).`, response.status);
   }

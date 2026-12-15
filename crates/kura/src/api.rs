@@ -1552,8 +1552,12 @@ struct WebApp;
 
 async fn asset(uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
-    // Anything that is not a file is a page of the single-page app.
-    let found = WebApp::get(path)
+    // A stale page may request a chunk from an earlier build. Never send HTML as JS.
+    let file = WebApp::get(path);
+    if file.is_none() && path.starts_with("assets/") {
+        return (StatusCode::NOT_FOUND, [(CACHE_CONTROL, "no-store")]).into_response();
+    }
+    let found = file
         .map(|file| (path, file))
         .or_else(|| WebApp::get("index.html").map(|file| ("index.html", file)));
     match found {
