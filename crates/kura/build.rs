@@ -1,7 +1,16 @@
 fn main() {
     // The commit in the footer: given by the image build, else asked from git.
     println!("cargo::rerun-if-env-changed=KURA_COMMIT");
-    println!("cargo::rerun-if-changed=../../.git/HEAD");
+    // On a branch, HEAD is a pointer. A commit changes its target, not HEAD.
+    let git = std::path::Path::new("../../.git");
+    let head = git.join("HEAD");
+    if let Ok(value) = std::fs::read_to_string(&head) {
+        println!("cargo::rerun-if-changed={}", head.display());
+        if let Some(name) = value.trim().strip_prefix("ref: refs/heads/") {
+            let branch = git.join("refs/heads").join(name);
+            println!("cargo::rerun-if-changed={}", branch.display());
+        }
+    }
     let commit = std::env::var("KURA_COMMIT")
         .ok()
         .filter(|commit| !commit.trim().is_empty())
@@ -20,6 +29,8 @@ fn main() {
 
     // The web app is embedded from this folder, which is absent until `web/` was built once.
     std::fs::create_dir_all("../../web/dist").expect("web/dist can be created");
+
+    println!("cargo::rerun-if-changed=../../web/dist");
 
     // The version in the top bar is this crate's. Refusing to build when web/package.json
     // says something else keeps a release from shipping two different numbers.
