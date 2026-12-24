@@ -4,6 +4,14 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.9.4] - 2026-12-24
+
+Wrong logins show in the log.
+
+### Added
+
+- **Wrong logins are in the log**, with the address they came from: `wrong login from 203.0.113.66: wrong password for "admin"`. Behind a reverse proxy that is the person's address once `KURA_TRUSTED_PROXIES` is set. A name no account has is not written down, as it can be a password typed into the wrong field. Logins through Pelagica are logged too.
+
 ## [1.9.3] - 2026-12-15
 
 A tidy queue, and covers that are there when you scroll.
@@ -553,7 +561,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.9.3...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.9.4...HEAD
+[1.9.4]: https://github.com/Koxility/kura/compare/v1.9.3...v1.9.4
 [1.9.3]: https://github.com/Koxility/kura/compare/v1.9.2...v1.9.3
 [1.9.2]: https://github.com/Koxility/kura/compare/v1.9.1...v1.9.2
 [1.9.1]: https://github.com/Koxility/kura/compare/v1.9.0...v1.9.1

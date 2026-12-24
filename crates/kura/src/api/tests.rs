@@ -411,6 +411,74 @@ fn users_see_jobs_without_server_paths() {
     );
 }
 
+/// What is logged on this thread while the guard lives.
+#[derive(Clone, Default)]
+struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Logged {
+    fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+        let logged = Self::default();
+        let to = logged.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || to.clone())
+            .finish();
+        (logged, tracing::subscriber::set_default(subscriber))
+    }
+
+    /// The lines about wrong logins, from `wrong login` on.
+    fn wrong_logins(&self) -> Vec<String> {
+        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        text.lines()
+            .filter_map(|line| Some(line[line.find("wrong login")?..].to_owned()))
+            .collect()
+    }
+}
+
+impl std::io::Write for Logged {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn wrong_logins_are_logged_with_the_persons_address() {
+    let (logged, _guard) = Logged::start();
+    let server = Server::behind(TrustedProxies::parse("127.0.0.1").unwrap()).await;
+    server.log_in("/setup", "admin", "correct horse").await;
+    let login = async |name: &str, password: &str| {
+        let form = json!({ "name": name, "password": password });
+        let request = server.request(Method::POST, "/login", "");
+        let request = request.header("X-Forwarded-For", "203.0.113.66");
+        request.json(&form).send().await.unwrap().status().as_u16()
+    };
+    assert_eq!(login("admin", "correct horse").await, 200);
+    assert_eq!(logged.wrong_logins(), Vec::<String>::new());
+
+    // A password typed into the name field stays out of the log.
+    assert_eq!(login("my secret password", "").await, 401);
+    assert_eq!(login(&"x".repeat(65), "guess").await, 401);
+    let unknown = "wrong login from 203.0.113.66: no such account";
+    assert_eq!(logged.wrong_logins(), [unknown, unknown]);
+
+    // Five tries are checked and logged; those during the pause are neither.
+    for _ in 0..8 {
+        assert!([401, 429].contains(&login("Admin", "wrong horse").await));
+    }
+    let wrong = "wrong login from 203.0.113.66: wrong password for \"admin\"";
+    assert_eq!(logged.wrong_logins()[2..], [wrong; 5]);
+
+    let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        !text.contains("secret") && !text.contains("horse"),
+        "{text}"
+    );
+}
+
 /// HAProxy in front of Kura: every connection is the proxy's, the header names the person.
 #[tokio::test]
 async fn behind_a_trusted_proxy_the_brake_counts_the_person() {
@@ -2092,9 +2160,15 @@ async fn pelagica_logs_in_with_jellyfin_and_its_session_only_reaches_the_seerr_a
     let (code, saved) = server.call(Method::PUT, "/settings", &admin, saved).await;
     assert_eq!((code, &saved["seerr"]["tmdb_key_set"]), (200, &json!(true)));
 
+    let (logged, guard) = Logged::start();
     let wrong = json!({ "username": "mia", "password": "wrong" });
     let (code, _) = server.call(Method::POST, "/auth/jellyfin", "", wrong).await;
     assert_eq!(code, 401);
+    assert_eq!(
+        logged.wrong_logins(),
+        ["wrong login from 127.0.0.1: refused by Jellyfin"]
+    );
+    drop(guard);
     let response = server
         .request(Method::POST, "/auth/jellyfin", "")
         .json(&login)

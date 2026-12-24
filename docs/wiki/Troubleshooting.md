@@ -70,6 +70,16 @@ Kura matches library folders by IMDb ID or by title. If the folder has neither t
 
 After five wrong logins for a name from one address, the next try has to wait: 30 seconds at first, twice as long after every further wrong try, 15 minutes at most. The message says how long. Devices that are already logged in are not affected. Behind a reverse proxy, set `KURA_TRUSTED_PROXIES` (see [[Docker Compose|Docker-Compose]]). Otherwise every login comes from the proxy's address, and wrong logins from anyone hold up everyone's logins to that name.
 
+Kura's log names every wrong login with its address:
+
+```
+wrong login from 203.0.113.66: wrong password for "admin"
+wrong login from 203.0.113.66: no such account
+wrong login from 203.0.113.66: refused by Jellyfin
+```
+
+The last one is a login through Pelagica, whose server makes the request, so the address can be Pelagica's. Tries during a pause are not logged.
+
 ## Forgot a password
 
 If a mail server is set up (Settings → Administration → Mail) and the account has an email address, use **Forgot password?** on the login page. Otherwise another admin can delete and recreate the account under Settings → Administration → Users.

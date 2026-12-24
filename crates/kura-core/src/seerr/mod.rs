@@ -452,6 +452,8 @@ impl Core {
         let key = (network(from), format!("jellyfin:{}", name.to_lowercase()));
         self.count_try(&key)?;
         let Some(found) = jellyfin::authenticate(&jellyfin, name, password).await? else {
+            // Without the name: Jellyfin does not say whether it is one.
+            tracing::warn!("wrong login from {from}: refused by Jellyfin");
             return Ok(None);
         };
         self.login_tries_forget(&key);
