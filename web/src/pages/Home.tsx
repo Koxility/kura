@@ -84,7 +84,9 @@ export function Home() {
   if (site === undefined) return null;
   const noun = siteNouns[site];
 
-  const hints = (popular.data ?? latest.data ?? []).slice(0, 8).map((series) => series.title);
+  const hints = [
+    ...new Set([...(latest.data ?? []), ...(popular.data ?? [])].map((series) => series.title)),
+  ];
   return (
     <>
       <div className={styles.hero} data-ascii={ascii}>

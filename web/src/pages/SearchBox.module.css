@@ -1,16 +1,44 @@
 .search {
+  --search-size: 17px;
   position: relative;
   display: flex;
-  gap: 8px;
-  max-width: 640px;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
   margin: 20px auto 8px;
 }
 
 /* The field and its suggestions, which hang below it over the page. */
 .field {
   position: relative;
-  flex: 1;
-  min-width: 0;
+  /* The text, plus room for the padding, the cursor and the button that clears the field. */
+  width: max(480px, var(--text-width, 0px) + 64px);
+  max-width: 100%;
+  transition: width 180ms var(--ease);
+}
+
+.field .input {
+  height: 50px;
+  padding-inline: 16px;
+  font-size: var(--search-size);
+}
+
+/* The field's text once more, unseen, to measure it. */
+.sizer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  width: max-content;
+  font: 400 var(--search-size) / 1 var(--font);
+  white-space: pre;
+  pointer-events: none;
+}
+
+/* "Search" and "Random", under the field. */
+.actions {
+  display: flex;
+  gap: 8px;
 }
 
 /* Suggestions hang below the field over the page: the picked title large on the left, the
@@ -305,13 +333,13 @@
 /* An idea typed out while the field is empty, with a blinking block cursor. */
 .hint {
   position: absolute;
-  inset: 0 12px;
+  inset: 0 17px;
   display: flex;
   align-items: center;
   overflow: hidden;
   color: var(--text-3);
-  font: 400 var(--size-m) / 1 var(--font);
-  white-space: nowrap;
+  font: 400 var(--search-size) / 1.4 var(--font);
+  white-space: pre;
   pointer-events: none;
 }
 
@@ -423,12 +451,8 @@
 }
 
 @media (max-width: 720px) {
-  .search {
-    flex-wrap: wrap;
-  }
-
   .field {
-    flex-basis: 100%;
+    width: 100%;
   }
 
   .panel {
