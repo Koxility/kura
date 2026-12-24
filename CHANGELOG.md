@@ -4,6 +4,10 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+
+- **Wrong logins are in the log**, with the address they came from: `wrong login from 203.0.113.66: wrong password for "admin"`. Behind a reverse proxy that is the person's address once `KURA_TRUSTED_PROXIES` is set. A name no account has is not written down, as it can be a password typed into the wrong field. Logins through Pelagica are logged too.
+
 ## [1.9.3] - 2026-12-15
 
 A tidy queue, and covers that are there when you scroll.

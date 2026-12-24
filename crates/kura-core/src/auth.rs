@@ -139,7 +139,10 @@ impl Core {
 
     /// Checks name and password and starts a session. Returns the user and the session token,
     /// or `None` when either is wrong. `from` is the address the login comes from: after a few
-    /// wrong tries for a name it has to wait, so passwords cannot be guessed at speed.
+    /// wrong tries for a name it has to wait, so passwords cannot be guessed at speed. Wrong
+    /// logins are logged with that address. Only the name of an existing account is: what else
+    /// is typed there can be a password in the wrong field. Tries during a pause are not
+    /// logged, so guessing at one name does not fill the log.
     pub async fn login(
         &self,
         name: &str,
@@ -149,6 +152,7 @@ impl Core {
         let name = name.trim();
         // No account has a longer name; this also keeps long names out of the list of tries.
         if name.chars().count() > 64 {
+            tracing::warn!("wrong login from {from}: no such account");
             return Ok(None);
         }
         let key = (network(from), name.to_lowercase());
@@ -158,9 +162,15 @@ impl Core {
         let Some((user, stored)) = self.store.credentials(name)? else {
             // Spend the same time as for a wrong password, so names cannot be probed.
             hash(password).await?;
+            tracing::warn!("wrong login from {from}: no such account");
             return Ok(None);
         };
         if !verify(password, stored).await? {
+            // `{:?}` escapes line breaks, so a name cannot forge a line of the log.
+            tracing::warn!(
+                "wrong login from {from}: wrong password for {:?}",
+                user.name
+            );
             return Ok(None);
         }
         self.login_tries().remove(&key);
