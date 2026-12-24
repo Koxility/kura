@@ -11,6 +11,7 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -45,6 +46,9 @@ const RESULTS_AFTER_MS = 450;
 
 /** A suggestion picked this long loads its page, so opening it shows the page at once. */
 const PAGE_AFTER_MS = 120;
+
+/** How often the empty field suggests any title of the site instead of a new or popular one. */
+const SURPRISE_CHANCE = 0.2;
 
 /** The site's full search, as the Home page shows it. Shared, so a prefetch fills its cache. */
 export function searchQuery(site: Site | undefined, term: string) {
@@ -91,9 +95,10 @@ export function SearchBox({
   /** The search shown now; the field starts with it. */
   term: string;
   onSearch: (term: string) => void;
-  /** More buttons after "Search". */
+  /** More buttons beside "Search", under the field. */
   children?: ReactNode;
-  /** Titles the empty field types out, one after another, as ideas. */
+  /** Titles the empty field types out in random order, as ideas. Now and then it takes one from
+   * the site's full list instead. */
   hints?: string[];
   /** The results of the search shown now are still loading. */
   searching?: boolean;
@@ -144,7 +149,13 @@ export function SearchBox({
     ),
   );
   const allRow = found.length;
-  const hint = useTypewriter(draft === "" ? hints : []);
+  const hint = useTypewriter(draft === "" ? hints : [], catalog.data);
+  const sizer = useRef<HTMLSpanElement>(null);
+  const [textWidth, setTextWidth] = useState(0);
+  // The field grows with what it shows; CSS holds its smallest and largest width.
+  useLayoutEffect(() => {
+    setTextWidth(sizer.current?.offsetWidth ?? 0);
+  }, [draft, hint]);
   // The title shown large on the left of the suggestions: the picked row, else the first.
   const focus = found[active >= 0 && active < allRow ? active : 0]?.series;
   const [previewSlug, setPreviewSlug] = useState<string>();
@@ -232,7 +243,13 @@ export function SearchBox({
 
   return (
     <form role="search" className={styles.search} onSubmit={submit}>
-      <div className={styles.field}>
+      <div
+        className={styles.field}
+        style={{ "--text-width": `${textWidth}px` } as CSSProperties}
+      >
+        <span ref={sizer} className={styles.sizer} aria-hidden="true">
+          {draft || (hint && `Try ${hint}`)}
+        </span>
         {!draft && hint && (
           <span className={styles.hint} aria-hidden="true">
             {hint}
@@ -240,7 +257,7 @@ export function SearchBox({
           </span>
         )}
         <input
-          className={ui.input}
+          className={`${ui.input} ${styles.input}`}
           name="q"
           type="search"
           value={draft}
@@ -380,24 +397,26 @@ export function SearchBox({
           </div>
         </div>
       </div>
-      <button className={`${ui.primary} ${styles.go}`} data-busy={searching}>
-        <span className={styles.goLabel}>Search</span>
-        <span className={styles.goIcon} aria-hidden="true">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-          >
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
-        </span>
-      </button>
-      {children}
+      <div className={styles.actions}>
+        <button className={`${ui.primary} ${styles.go}`} data-busy={searching}>
+          <span className={styles.goLabel}>Search</span>
+          <span className={styles.goIcon} aria-hidden="true">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+          </span>
+        </button>
+        {children}
+      </div>
       <div className={styles.announce} aria-live="polite">
         {shown && !catalog.isPending ? `${found.length} suggestions` : ""}
       </div>
@@ -427,26 +446,40 @@ function knownCovers(client: QueryClient): Map<string, string> {
   return covers;
 }
 
-/** Types the given titles out one after another, waits, deletes them, and goes on. */
-function useTypewriter(words: string[]): string {
+/** Types titles out one after another, waits, deletes them, and goes on: mostly from `ideas`,
+ * now and then any from `all`. */
+function useTypewriter(ideas: string[], all: SeriesSummary[] = []): string {
   const [text, setText] = useState("");
-  const key = words.join("\n");
+  // Read at each pick, so a list that arrives later joins in without starting over.
+  const sources = useRef({ ideas, all });
   useEffect(() => {
-    const list = key ? key.split("\n") : [];
-    if (!list.length) {
+    sources.current = { ideas, all };
+  });
+  const running = ideas.length > 0;
+  useEffect(() => {
+    if (!running) {
       setText("");
       return;
     }
+    let recent: string[] = [];
+    const next = () => {
+      const { ideas, all } = sources.current;
+      const surprise = all.length > 0 && Math.random() < SURPRISE_CHANCE;
+      const pool = surprise ? all.map((series) => series.title) : ideas;
+      const fresh = pool.filter((title) => !recent.includes(title));
+      const title = pickOne(fresh.length ? fresh : pool);
+      recent = [title, ...recent].slice(0, 8);
+      return title;
+    };
+    let current = next();
     if (prefersReducedMotion()) {
-      setText(list[0]);
+      setText(current);
       return;
     }
-    let word = 0;
     let length = 0;
     let deleting = false;
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
-      const current = list[word % list.length];
       if (!deleting) {
         length++;
         setText(current.slice(0, length));
@@ -461,7 +494,7 @@ function useTypewriter(words: string[]): string {
         setText(current.slice(0, length));
         if (length <= 0) {
           deleting = false;
-          word++;
+          current = next();
           timer = setTimeout(tick, 380);
           return;
         }
@@ -470,8 +503,12 @@ function useTypewriter(words: string[]): string {
     };
     timer = setTimeout(tick, 900);
     return () => clearTimeout(timer);
-  }, [key]);
+  }, [running]);
   return text;
+}
+
+function pickOne<T>(list: T[]): T {
+  return list[Math.floor(Math.random() * list.length)];
 }
 
 /** `text` with the part that was typed in bold. */

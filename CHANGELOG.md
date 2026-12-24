@@ -4,6 +4,14 @@ All notable changes to Kura are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-24
+
+### Changed
+
+- The search field is larger and grows with its text.
+- Search and Random now sit below the search field.
+- The search field suggests new and popular titles in random order, sometimes any other title.
+
 ## [1.9.4] - 2026-12-24
 
 Wrong logins show in the log.
@@ -561,7 +569,8 @@ First public release.
 
 - One binary with the web app built in, a JSON API under `/api/v1` and live events.
 
-[Unreleased]: https://github.com/Koxility/kura/compare/v1.9.4...HEAD
+[Unreleased]: https://github.com/Koxility/kura/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/Koxility/kura/compare/v1.9.4...v1.10.0
 [1.9.4]: https://github.com/Koxility/kura/compare/v1.9.3...v1.9.4
 [1.9.3]: https://github.com/Koxility/kura/compare/v1.9.2...v1.9.3
 [1.9.2]: https://github.com/Koxility/kura/compare/v1.9.1...v1.9.2
